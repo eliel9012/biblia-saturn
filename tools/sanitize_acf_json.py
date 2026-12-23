@@ -10,6 +10,10 @@ Motivacao:
 
 Este script faz substituicoes pontuais (baseado nas ocorrencias reais encontradas)
 e falha se restar qualquer caractere de controle no resultado.
+
+Depois aplica `tools/correcoes_acf.json`: erros de digitacao do dump (acentos trocados, palavras
+partidas ou grudadas), cada um conferido com o texto da ACF. Cada linha e
+[livro, capitulo, versiculo, texto errado, texto certo].
 """
 
 from __future__ import annotations
@@ -23,6 +27,7 @@ from typing import Any, Dict, List
 
 IN_PATH = Path("acf.json")
 OUT_PATH = Path("acf_clean.json")
+FIXES_PATH = Path(__file__).with_name("correcoes_acf.json")
 
 
 @dataclass
@@ -119,6 +124,18 @@ def find_control_chars(obj: Any, path: str = "$") -> List[str]:
     return problems
 
 
+def apply_fixes(data: Any) -> int:
+    books = {b["abbrev"]: b["chapters"] for b in data}
+    with FIXES_PATH.open("r", encoding="utf-8") as f:
+        fixes = json.load(f)
+    for book, chapter, verse, wrong, right in fixes:
+        verses = books[book][chapter - 1]
+        if wrong not in verses[verse - 1]:
+            raise SystemExit(f"ERRO: {book} {chapter}:{verse} nao tem {wrong!r}")
+        verses[verse - 1] = verses[verse - 1].replace(wrong, right)
+    return len(fixes)
+
+
 def main() -> int:
     if not IN_PATH.exists():
         print(f"ERRO: arquivo nao encontrado: {IN_PATH}", file=sys.stderr)
@@ -130,6 +147,7 @@ def main() -> int:
 
     stats = FixStats()
     cleaned = sanitize_obj(data, stats)
+    print(f"Correcoes do texto: {apply_fixes(cleaned)}")
 
     problems = find_control_chars(cleaned)
     if problems:
