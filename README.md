@@ -4,6 +4,28 @@
 
 Playable Portuguese Bible build for the Sega Saturn, with source, release images, and screenshots kept together in the repository.
 
+### Screenshots
+
+The version in this repository:
+
+| Home | Books |
+|:---:|:---:|
+| <img src="docs/screenshots/antes/inicio.png" width="400" alt="Home"> | <img src="docs/screenshots/antes/livros.png" width="400" alt="Books"> |
+| **Chapters** | **Reading** |
+| <img src="docs/screenshots/antes/capitulos.png" width="400" alt="Chapters"> | <img src="docs/screenshots/antes/leitura.png" width="400" alt="Reading"> |
+
+The next version, 2.0, still in preparation (not in this repository yet):
+
+| Home | Books |
+|:---:|:---:|
+| <img src="docs/screenshots/inicio.png" width="400" alt="Home"> | <img src="docs/screenshots/livros.png" width="400" alt="Books"> |
+| **Chapters** | **Reading** |
+| <img src="docs/screenshots/capitulos.png" width="400" alt="Chapters"> | <img src="docs/screenshots/leitura.png" width="400" alt="Reading"> |
+| **Search** | **Results** |
+| <img src="docs/screenshots/pesquisa.png" width="400" alt="Search"> | <img src="docs/screenshots/resultados.png" width="400" alt="Results"> |
+| **Bookmarks** | **About** |
+| <img src="docs/screenshots/marcadores.png" width="400" alt="Bookmarks"> | <img src="docs/screenshots/sobre.png" width="400" alt="About"> |
+
 ### Status
 
 - final build available in `saturn_app/game.iso` and `saturn_app/game.cue`
@@ -51,6 +73,28 @@ Open `saturn_app/game.cue` in a Sega Saturn emulator such as Yabause, Kronos, or
 ## Português
 
 Build jogável da Bíblia em português para Sega Saturn, com código-fonte, imagens finais e screenshots mantidos no mesmo repositório.
+
+### Imagens
+
+A versão que está neste repositório:
+
+| Início | Livros |
+|:---:|:---:|
+| <img src="docs/screenshots/antes/inicio.png" width="400" alt="Início"> | <img src="docs/screenshots/antes/livros.png" width="400" alt="Livros"> |
+| **Capítulos** | **Leitura** |
+| <img src="docs/screenshots/antes/capitulos.png" width="400" alt="Capítulos"> | <img src="docs/screenshots/antes/leitura.png" width="400" alt="Leitura"> |
+
+A próxima versão, 2.0, ainda em preparação (ainda não está neste repositório):
+
+| Início | Livros |
+|:---:|:---:|
+| <img src="docs/screenshots/inicio.png" width="400" alt="Início"> | <img src="docs/screenshots/livros.png" width="400" alt="Livros"> |
+| **Capítulos** | **Leitura** |
+| <img src="docs/screenshots/capitulos.png" width="400" alt="Capítulos"> | <img src="docs/screenshots/leitura.png" width="400" alt="Leitura"> |
+| **Pesquisa** | **Resultados** |
+| <img src="docs/screenshots/pesquisa.png" width="400" alt="Pesquisa"> | <img src="docs/screenshots/resultados.png" width="400" alt="Resultados"> |
+| **Marcadores** | **Sobre** |
+| <img src="docs/screenshots/marcadores.png" width="400" alt="Marcadores"> | <img src="docs/screenshots/sobre.png" width="400" alt="Sobre"> |
 
 ### Status
 
