@@ -1,26 +1,19 @@
 #!/bin/bash
+# Builds game.iso and game.cue. Needs Python 3 with Pillow, and Yaul: either installed (YAUL_INSTALL_ROOT set) or
+# through Docker (image ijacquez/yaul). Extra arguments go to make, e.g. ./compile.sh EXTRA=-DSCRIPT
 set -euo pipefail
+cd "$(dirname "$0")"
 
-NCPU="$(nproc)"
-
-# Sync UI + book artwork into the CD tree (short uppercase names).
-python3 ../tools/sync_cd_images.py --src-dir ../Saturn_Biblia_Images/tga_format --out-dir ./cd
-
-# Generate small UI textures used as VDP1 sprites (cards).
-python3 ../tools/gen_ui_cards.py --out-dir ./cd/UI
-
-# (Re)generate the font from a bitmap ISO-8859-1 source.
-# Keep this CRT-safe: mild embolden plus one-pixel shadow for contrast.
-python3 ../tools/gen_font_tga_template.py \
-  --out-tga ./cd/FONT.TGA \
-  --out-header ./font_mapping.h \
-  --preview-png ./FONT_PREVIEW.png \
-  --bold 1 \
-  --bold-mode right \
-  --shadow drop
-
-# (Re)generate Bible data assets used by the prototype.
+python3 ../tools/gen_font.py
 python3 ../tools/gen_bible_assets.py --json ../acf_clean.json --out-dir ./cd
+python3 ../tools/gen_search.py --json ../acf_clean.json --out-dir ./cd
+[ cd/PICS.BIN -nt ../tools/gen_pictures.py ] || python3 ../tools/gen_pictures.py
+python3 ../tools/latin1.py gen main.c gfx.c data.c save.c
 
-make clean
-make -j"${NCPU}" all
+# the compiler can crash at random when Docker emulates x86: one more try
+build='rm -rf build game.iso game.cue && (make "$@" || make "$@") && rm -rf core'
+if [ -n "${YAUL_INSTALL_ROOT:-}" ]; then
+    bash -c "$build" build "$@"
+else
+    docker run --rm --platform linux/amd64 -v "$PWD":/work ijacquez/yaul:latest bash -c "cd /work && $build" build "$@"
+fi

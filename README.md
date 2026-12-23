@@ -1,97 +1,133 @@
 # Bíblia para Sega Saturn
 
+[English](#english) · [Português](#português)
+
 ## English
 
-Playable Portuguese Bible build for the Sega Saturn, with source, release images, and screenshots kept together in the repository.
+The complete Bible in Portuguese (Almeida Corrigida Fiel, ACF) for the Sega Saturn, made to be read on a CRT television. The disc image is ready to use: `saturn_app/game.cue` and `saturn_app/game.iso`.
+
+| Home | Books |
+|:---:|:---:|
+| <img src="docs/screenshots/inicio.png" width="400" alt="Home"> | <img src="docs/screenshots/livros.png" width="400" alt="Books"> |
+| **Chapters** | **Reading** |
+| <img src="docs/screenshots/capitulos.png" width="400" alt="Chapters"> | <img src="docs/screenshots/leitura.png" width="400" alt="Reading"> |
+| **Search** | **Results** |
+| <img src="docs/screenshots/pesquisa.png" width="400" alt="Search"> | <img src="docs/screenshots/resultados.png" width="400" alt="Results"> |
+| **Bookmarks** | **About** |
+| <img src="docs/screenshots/marcadores.png" width="400" alt="Bookmarks"> | <img src="docs/screenshots/sobre.png" width="400" alt="About"> |
+
+### What it does
+
+- 66 books, 1,189 chapters and 31,106 verses, with a picture for each book
+- a hand-drawn font with 2-pixel stems and every Portuguese accent
+- all text inside the CRT safe area, over a darkened copy of the picture
+- word search: one or more words, accents ignored, with suggestions as you type
+- 40 bookmarks and the last position, kept in the console's backup RAM (file `BIBLIA_ACF1`)
+
+### Controls
+
+| Button | Reading | Other screens |
+|---|---|---|
+| Up / Down | previous / next verse | move |
+| Left / Right | page; at the end, changes chapter | move |
+| L / R | previous / next chapter | page |
+| A or C | mark or unmark the verse | open (in search, C is a space) |
+| B | back | back (in search, erases) |
+| X | | remove a bookmark |
+| START | home | open (in search, runs the search) |
+
+### Before and after
+
+| Before | Now |
+|:---:|:---:|
+| <img src="docs/screenshots/antes/livros.png" width="400" alt="Books, Before"> | <img src="docs/screenshots/livros.png" width="400" alt="Books, Now"> |
+| <img src="docs/screenshots/antes/capitulos.png" width="400" alt="Chapters, Before"> | <img src="docs/screenshots/capitulos.png" width="400" alt="Chapters, Now"> |
+| <img src="docs/screenshots/antes/leitura.png" width="400" alt="Reading, Before"> | <img src="docs/screenshots/leitura.png" width="400" alt="Reading, Now"> |
+
+### Build
+
+Python 3 with Pillow, and [Yaul](https://github.com/yaul-org/libyaul), either installed (`YAUL_INSTALL_ROOT` set) or through Docker (image `ijacquez/yaul`):
+
+```bash
+./saturn_app/compile.sh
+```
+
+Version 2.0 moved from Jo Engine to Yaul.
+
+- `saturn_app/`: `main.c` (screens), `gfx.c` (drawing), `data.c` (CD files and search), `save.c` (backup RAM)
+- `tools/`: generators for the font, pictures, Bible data and search index
+- `tools/emu_test.py`: plays a list of buttons in Mednafen and saves each screen (needs NumPy, FFmpeg and your own BIOS files)
+- `acf_clean.json`: the Bible text
 
 ### Status
 
-- final build available in `saturn_app/game.iso` and `saturn_app/game.cue`
-- clean 320x240 screenshots available in `saturn_app/1.png`, `saturn_app/2.png`, `saturn_app/3.png`, and `saturn_app/4.png`
-- readable 320x240 verse bitmap preview available in `saturn_app/versiculo.png`
-- repository organized for publication and optional rebuilds
+Every screen was checked in Mednafen with the Japanese BIOS. Version 2.0 has not been tested on a real console yet.
 
-### Final ROM Images
+The title on the cover uses [Cinzel](https://fonts.google.com/specimen/Cinzel) (SIL Open Font License).
 
-- `saturn_app/game.cue`
-- `saturn_app/game.iso`
-
-These are the official release files tracked in the project.
-
-### Project Structure
-
-- `saturn_app/`: Saturn app source and build artifacts
-- `saturn_app/cd/`: CD-side data files such as text, fonts, and assets
-- `tools/`: helper scripts for asset generation
-- `tools/gen_readable_bitmap_preview.py`: generates the high-contrast 320x240 verse bitmap preview
-- `docs/saturn-bitmap-legibility-prompt.md`: prompt and checklist for readable Saturn bitmap art
-- `acf_clean.json`: Bible source text used during generation
-
-### Optional Rebuild
-
-Requirements:
-
-- Linux
-- Python 3
-- Jo Engine installed locally
-
-Build:
-
-```bash
-cd saturn_app
-./compile.sh
-```
-
-This regenerates the assets and rebuilds `game.iso` and `game.cue`.
-
-### Quick Test
-
-Open `saturn_app/game.cue` in a Sega Saturn emulator such as Yabause, Kronos, or Mednafen, or use the image on real hardware.
+© Eliel 2026
 
 ## Português
 
-Build jogável da Bíblia em português para Sega Saturn, com código-fonte, imagens finais e screenshots mantidos no mesmo repositório.
+A Bíblia completa em português (Almeida Corrigida Fiel, ACF) para Sega Saturn, feita para ler em TV de tubo. A imagem do disco está pronta para usar: `saturn_app/game.cue` e `saturn_app/game.iso`.
 
-### Status
+| Início | Livros |
+|:---:|:---:|
+| <img src="docs/screenshots/inicio.png" width="400" alt="Início"> | <img src="docs/screenshots/livros.png" width="400" alt="Livros"> |
+| **Capítulos** | **Leitura** |
+| <img src="docs/screenshots/capitulos.png" width="400" alt="Capítulos"> | <img src="docs/screenshots/leitura.png" width="400" alt="Leitura"> |
+| **Pesquisa** | **Resultados** |
+| <img src="docs/screenshots/pesquisa.png" width="400" alt="Pesquisa"> | <img src="docs/screenshots/resultados.png" width="400" alt="Resultados"> |
+| **Marcadores** | **Sobre** |
+| <img src="docs/screenshots/marcadores.png" width="400" alt="Marcadores"> | <img src="docs/screenshots/sobre.png" width="400" alt="Sobre"> |
 
-- build final disponível em `saturn_app/game.iso` e `saturn_app/game.cue`
-- screenshots limpos 320x240 disponíveis em `saturn_app/1.png`, `saturn_app/2.png`, `saturn_app/3.png` e `saturn_app/4.png`
-- preview legível 320x240 de versículo disponível em `saturn_app/versiculo.png`
-- repositório organizado para publicação e recompilação opcional
+### O que faz
 
-### Imagens Finais da ROM
+- 66 livros, 1.189 capítulos e 31.106 versículos, com uma imagem para cada livro
+- fonte desenhada à mão, com hastes de 2 pixels e todos os acentos do português
+- todo o texto dentro da área segura da TV de tubo, sobre uma cópia escurecida da imagem
+- pesquisa de palavras: uma ou mais, sem diferenciar acentos, com sugestões enquanto você escreve
+- 40 marcadores e a última posição, guardados na memória de backup do console (arquivo `BIBLIA_ACF1`)
 
-- `saturn_app/game.cue`
-- `saturn_app/game.iso`
+### Controles
 
-Esses são os arquivos oficiais de release do projeto.
+| Botão | Leitura | Outras telas |
+|---|---|---|
+| Cima / Baixo | versículo anterior / seguinte | mover |
+| Esquerda / Direita | página; no fim, muda de capítulo | mover |
+| L / R | capítulo anterior / seguinte | página |
+| A ou C | marca ou desmarca o versículo | abrir (na pesquisa, C é espaço) |
+| B | voltar | voltar (na pesquisa, apaga) |
+| X | | remove um marcador |
+| START | início | abrir (na pesquisa, busca) |
 
-### Estrutura do Projeto
+### Antes e depois
 
-- `saturn_app/`: código-fonte da aplicação Saturn e artefatos de build
-- `saturn_app/cd/`: arquivos de dados do CD, como texto, fontes e assets
-- `tools/`: scripts auxiliares para geração de assets
-- `tools/gen_readable_bitmap_preview.py`: gera o preview de versículo 320x240 com alto contraste
-- `docs/saturn-bitmap-legibility-prompt.md`: prompt e checklist para arte bitmap legível no Saturn
-- `acf_clean.json`: texto-base da Bíblia usado na geração
+| Antes | Agora |
+|:---:|:---:|
+| <img src="docs/screenshots/antes/livros.png" width="400" alt="Livros, Antes"> | <img src="docs/screenshots/livros.png" width="400" alt="Livros, Agora"> |
+| <img src="docs/screenshots/antes/capitulos.png" width="400" alt="Capítulos, Antes"> | <img src="docs/screenshots/capitulos.png" width="400" alt="Capítulos, Agora"> |
+| <img src="docs/screenshots/antes/leitura.png" width="400" alt="Leitura, Antes"> | <img src="docs/screenshots/leitura.png" width="400" alt="Leitura, Agora"> |
 
-### Recompilação Opcional
+### Compilar
 
-Requisitos:
-
-- Linux
-- Python 3
-- Jo Engine instalado localmente
-
-Build:
+Python 3 com Pillow e o [Yaul](https://github.com/yaul-org/libyaul), instalado (`YAUL_INSTALL_ROOT` definido) ou pelo Docker (imagem `ijacquez/yaul`):
 
 ```bash
-cd saturn_app
-./compile.sh
+./saturn_app/compile.sh
 ```
 
-Isso regenera os assets e recompila `game.iso` e `game.cue`.
+A versão 2.0 trocou o Jo Engine pelo Yaul.
 
-### Teste Rápido
+- `saturn_app/`: `main.c` (telas), `gfx.c` (desenho), `data.c` (arquivos do CD e pesquisa), `save.c` (memória de backup)
+- `tools/`: geradores da fonte, das imagens, dos dados da Bíblia e do índice de pesquisa
+- `tools/emu_test.py`: executa uma lista de botões no Mednafen e salva cada tela (precisa de NumPy, FFmpeg e dos seus arquivos de BIOS)
+- `acf_clean.json`: o texto da Bíblia
 
-Abra `saturn_app/game.cue` em um emulador de Sega Saturn como Yabause, Kronos ou Mednafen, ou use a imagem em hardware real.
+### Situação
+
+Todas as telas foram conferidas no Mednafen com a BIOS japonesa. A versão 2.0 ainda não foi testada num console real.
+
+O título da capa usa a fonte [Cinzel](https://fonts.google.com/specimen/Cinzel) (SIL Open Font License).
+
+© Eliel 2026

@@ -1,0 +1,10 @@
+.DS_Store
+__pycache__/
+/work/
+/saturn_app/build/
+/saturn_app/audio-tracks/
+/saturn_app/script.h
+/saturn_app/cd/A.BIN
+/saturn_app/cd/PICS.BIN
+/saturn_app/cd/WORDS.*
+/saturn_app/gen/

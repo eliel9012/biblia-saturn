@@ -1,1238 +1,1286 @@
-/*
- * Saturn Bible ACF (prototype)
+/* Bible for the Sega Saturn: the screens and the controller.
  *
- * Current goal:
- * - Open "menu de livros" (book list)
- * - Each time the book menu is opened, change the background image between 2 TGAs.
- *
- * Assets used:
- * - cd/BOOKMENU/A.TGA
- * - cd/BOOKMENU/B.TGA
- */
+ * Home, books, chapters, reading, search, results and bookmarks share one layout: a header, a body and a footer with
+ * the buttons, all inside the CRT safe area. Drawing is in gfx.c, CD files in data.c, backup RAM in save.c. */
+#include <stdio.h>
+#include <string.h>
 
-#include <jo/jo.h>
+#include "app.h"
 
-#include "font_mapping.h"
+#define VERSION "2.0"
 
-#define UI_PRINTF(X, Y, ...) jo_nbg2_printf((X), (Y), __VA_ARGS__)
+enum { PIC_COVER = 0, PIC_MENU_A = 1, PIC_MENU_B = 2, PIC_BOOKS = 3 };
 
-typedef enum
-{
-	SCREEN_MAIN_MENU = 0,
-	SCREEN_BOOK_MENU = 1,
-	SCREEN_CHAPTER_MENU = 2,
-	SCREEN_READING = 3,
-} app_screen;
-
-#define UI_CARD_Z (500)
-
-#define CHAPTER_GRID_COLS (4)
-#define CHAPTER_GRID_ROWS (13)
-#define CHAPTER_GRID_CARD_W_CHARS (9)
-#define CHAPTER_GRID_CARD_H_CHARS (2)
-#define CHAPTER_GRID_GAP_W_CHARS (1)
-#define CHAPTER_GRID_X0_CHARS (1)
-#define CHAPTER_GRID_Y0_CHARS (2)
-#define CHAPTER_GRID_PAGE_SIZE (CHAPTER_GRID_COLS * CHAPTER_GRID_ROWS)
-
-#define BOOK_COUNT (66)
-#define VISIBLE_BOOKS (26)
-
-/*
- * Jo Engine (SGL build) exposes both "pressed" and "down" APIs, but in practice
- * emulator/keyboard mappings can generate repeats that feel too fast.
- *
- * We implement our own key-repeat based on the held state (jo_is_pad1_key_pressed),
- * so behavior is stable across real pads and emulator keyboards:
- * - action buttons (A/START/B/etc): edge only (once per physical press)
- * - navigation (UP/DOWN): delayed repeat at a controlled rate
- */
-
-/* Bible ACF binary/index constants */
-#define BIBLE_IDX_HEADER_SIZE (20)
-#define BIBLE_BOOK_ENTRY_SIZE (8)
-#define BIBLE_CHAPTER_ENTRY_SIZE (8)
-#define BIBLE_VERSE_ENTRY_SIZE (4)
-#define BIBLE_EXPECTED_BOOK_COUNT (66)
-#define BIBLE_EXPECTED_CHAPTER_COUNT (1189)
-#define BIBLE_IDX_MAX_SIZE (160 * 1024)
-
-#define READ_TEXT_X (2)
-#define READ_PANEL_X_PX (12)
-#define READ_PANEL_Y_PX (8)
-#define READ_PANEL_W_PX (296)
-#define READ_PANEL_H_PX (192)
-#define READ_HUD_PANEL_Y_PX (208)
-#define READ_HUD_PANEL_H_PX (32)
-#define MAIN_PANEL_X_PX (8)
-#define MAIN_PANEL_Y_PX (16)
-#define MAIN_PANEL_W_PX (304)
-#define MAIN_PANEL_H_PX (128)
-#define READ_MAX_COLS (36)
-#define READ_MAX_LINES (1024)
-#define READ_VISIBLE_LINES (22)
-#define READ_TOP_Y (2)
-#define READ_HUD_Y (26)
-
-#define REPEAT_DELAY_MENU (18)       /* frames */
-#define REPEAT_INTERVAL_MENU (10)    /* frames */
-#define REPEAT_DELAY_READING (18)    /* frames */
-#define REPEAT_INTERVAL_READING (12) /* frames */
-
-static app_screen g_screen = SCREEN_MAIN_MENU;
-static bool g_needs_redraw = true;
-
-static int g_book_selected = 0;
-static int g_book_scroll = 0;
-
-static int g_chapter_selected = 0; /* 0-based, within book */
-static int g_chapter_scroll = 0;
-static int g_read_scroll = 0;      /* 0-based, line index */
-static int g_read_line_count = 0;
-static char g_read_lines[READ_MAX_LINES][READ_MAX_COLS + 1];
-
-static int g_last_bookmenu_bg = 0; /* 1..2 */
-
-static int g_last_book_bg_variant = 0; /* 1..2 (A/B) */
-
-static int g_ui_card_sprite = -1;
-static int g_ui_card_sel_sprite = -1;
-
-static jo_palette g_font_palette;
-
-typedef enum
-{
-	KEY_UP = 0,
-	KEY_DOWN,
-	KEY_LEFT,
-	KEY_RIGHT,
-	KEY_L,
-	KEY_R,
-	KEY_A,
-	KEY_B,
-	KEY_START,
-	KEY_X,
-	KEY_Y,
-	KEY_COUNT,
-} input_key_id;
-
-typedef struct
-{
-	jo_gamepad_keys key;
-	unsigned short frames_held; /* 0 on first pressed frame, increments while held */
-	bool held;
-	bool prev_held;
-} input_key_state;
-
-static input_key_state g_input[KEY_COUNT] =
-{
-	{JO_KEY_UP, 0, false, false},
-	{JO_KEY_DOWN, 0, false, false},
-	{JO_KEY_LEFT, 0, false, false},
-	{JO_KEY_RIGHT, 0, false, false},
-	{JO_KEY_L, 0, false, false},
-	{JO_KEY_R, 0, false, false},
-	{JO_KEY_A, 0, false, false},
-	{JO_KEY_B, 0, false, false},
-	{JO_KEY_START, 0, false, false},
-	{JO_KEY_X, 0, false, false},
-	{JO_KEY_Y, 0, false, false},
+static const rect_t _panels[] = {
+        { SAFE_X0, SAFE_Y0, SAFE_X1 - SAFE_X0, 18 },            /* header */
+        { SAFE_X0, 33, SAFE_X1 - SAFE_X0, 162 },                /* body */
+        { SAFE_X0, 198, SAFE_X1 - SAFE_X0, 15 }                 /* footer */
 };
+#define BODY (_panels[1])
+#define IN_X0 (SAFE_X0 + 10)            /* text inside a panel */
+#define IN_X1 (SAFE_X1 - 10)
+#define SHADE_MENU 7
+#define SHADE_READ 4                    /* long text: almost no picture behind it */
 
-static unsigned char g_bible_idx[BIBLE_IDX_MAX_SIZE];
-static int g_bible_idx_size = 0;
-static bool g_bible_loaded = false;
-static unsigned int g_bible_text_size = 0;
-static unsigned short g_bible_book_count = 0;
-static unsigned int g_bible_chapter_count = 0;
-static unsigned int g_bible_verse_count = 0;
+typedef enum { S_HOME, S_BOOKS, S_CHAPTERS, S_READ, S_SEARCH, S_RESULTS, S_MARKS, S_ABOUT } screen_t;
 
-static const unsigned char *g_bible_book_table = JO_NULL;
-static const unsigned char *g_bible_chapter_table = JO_NULL;
-static const unsigned char *g_bible_verse_offsets = JO_NULL;
+static screen_t _screen;
+static bool _dirty;                     /* the canvas must be drawn again */
+static int _book, _chapter;             /* chosen in the lists or being read */
+static int _variant;                    /* which of the two pictures; changes at each visit */
 
-static const char *kBookNames[BOOK_COUNT] =
-{
-	"Genesis",
-	"Exodo",
-	"Levitico",
-	"Numeros",
-	"Deuteronomio",
-	"Josue",
-	"Juizes",
-	"Rute",
-	"1 Samuel",
-	"2 Samuel",
-	"1 Reis",
-	"2 Reis",
-	"1 Cronicas",
-	"2 Cronicas",
-	"Esdras",
-	"Neemias",
-	"Ester",
-	"Jo",
-	"Salmos",
-	"Proverbios",
-	"Eclesiastes",
-	"Cantares",
-	"Isaias",
-	"Jeremias",
-	"Lamentacoes",
-	"Ezequiel",
-	"Daniel",
-	"Oseias",
-	"Joel",
-	"Amos",
-	"Obadias",
-	"Jonas",
-	"Miqueias",
-	"Naum",
-	"Habacuque",
-	"Sofonias",
-	"Ageu",
-	"Zacarias",
-	"Malaquias",
-	"Mateus",
-	"Marcos",
-	"Lucas",
-	"Joao",
-	"Atos",
-	"Romanos",
-	"1 Corintios",
-	"2 Corintios",
-	"Galatas",
-	"Efesios",
-	"Filipenses",
-	"Colossenses",
-	"1 Tessalonicenses",
-	"2 Tessalonicenses",
-	"1 Timoteo",
-	"2 Timoteo",
-	"Tito",
-	"Filemom",
-	"Hebreus",
-	"Tiago",
-	"1 Pedro",
-	"2 Pedro",
-	"1 Joao",
-	"2 Joao",
-	"3 Joao",
-	"Judas",
-	"Apocalipse",
+/* ---- controller ---- */
+
+enum {
+        B_RIGHT = 0x8000, B_LEFT = 0x4000, B_DOWN = 0x2000, B_UP = 0x1000, B_START = 0x0800, B_A = 0x0400,
+        B_C = 0x0200, B_B = 0x0100, B_R = 0x0080, B_X = 0x0040, B_Y = 0x0020, B_Z = 0x0010, B_L = 0x0008
 };
+#define B_REPEAT (B_RIGHT | B_LEFT | B_DOWN | B_UP | B_L | B_R)
+#define REPEAT_DELAY 20
+#define REPEAT_EVERY 5
 
-static __jo_force_inline unsigned short rd16_le(const unsigned char *p)
+static volatile uint16_t _pad_held;
+static smpc_peripheral_digital_t _pad;
+
+static void
+vblank_out(void *work __unused)
 {
-	return (unsigned short)(p[0] | ((unsigned short)p[1] << 8));
+        smpc_peripheral_process();
+        smpc_peripheral_digital_port(1, &_pad);
+        _pad_held = _pad.connected ? _pad.held.raw & 0xFFF8 : 0;
+        smpc_peripheral_intback_issue();
 }
 
-static __jo_force_inline unsigned int rd32_le(const unsigned char *p)
+#ifdef SCRIPT
+#include "script.h"                     /* tests: buttons from a list instead of the pad (tools/emu_test.py) */
+#endif
+
+/* the buttons that act on this frame: newly down, or a direction held long enough */
+static uint16_t
+buttons(void)
 {
-	return (unsigned int)(p[0] | ((unsigned int)p[1] << 8) | ((unsigned int)p[2] << 16) |
-			      ((unsigned int)p[3] << 24));
+        static uint16_t was;
+        static int frames;
+#ifdef SCRIPT
+        const uint16_t held = script_held();
+#else
+        const uint16_t held = _pad_held;
+#endif
+        uint16_t now = held & ~was;
+
+        if (held != was) {
+                frames = 0;
+        } else if (++frames >= REPEAT_DELAY + REPEAT_EVERY) {
+                frames = REPEAT_DELAY;
+                now |= held & B_REPEAT;
+        }
+        was = held;
+        return now;
 }
 
-static __jo_force_inline const unsigned char *bible_book_entry_ptr(int book_index)
+/* ---- pieces every screen uses ---- */
+
+static void
+header(const char *title, const char *right)
 {
-	return g_bible_book_table + (book_index * BIBLE_BOOK_ENTRY_SIZE);
+        gfx_frame(&_panels[0]);
+        gfx_text(IN_X0, SAFE_Y0 + 2, title, C_GOLD);
+        gfx_right(IN_X1, SAFE_Y0 + 2, right, C_DIM);
+        gfx_frame(&BODY);
 }
 
-static __jo_force_inline const unsigned char *bible_chapter_entry_ptr(unsigned int chapter_global_index)
+/* pairs of button, what it does; NULL ends */
+static void
+footer(const char *const *hints)
 {
-	return g_bible_chapter_table + (chapter_global_index * BIBLE_CHAPTER_ENTRY_SIZE);
+        int x = IN_X0 - 4;
+
+        for (; hints[0] != NULL; hints += 2) {
+                const int w = gfx_width(hints[0]) + 8;
+
+                gfx_box(x, 200, w, 11, C_LINE);
+                gfx_text(x + 4, 198, hints[0], C_TEXT);
+                x += w + (hints[1][0] == '\0' ? 2 : 4);
+                x = hints[1][0] == '\0' ? x : gfx_text(x, 198, hints[1], C_DIM) + 6;
+        }
+}
+#define FOOTER(...) footer((const char *const[]){ __VA_ARGS__, NULL })
+
+static void
+scrollbar(int first, int shown, int total)
+{
+        const int h = BODY.h - 16;
+
+        if (total <= shown) {
+                return;
+        }
+
+        int bar = h * shown / total;
+
+        bar = bar < 10 ? 10 : bar;
+        gfx_fill(SAFE_X1 - 8, BODY.y + 8, 2, h, C_KEY);
+        gfx_fill(SAFE_X1 - 8, BODY.y + 8 + (h - bar) * first / (total - shown), 2, bar, C_GOLD);
 }
 
-static __jo_force_inline const unsigned char *bible_verse_offset_ptr(unsigned int verse_global_index)
+static int
+limit(int v, int lo, int hi)
 {
-	return g_bible_verse_offsets + (verse_global_index * BIBLE_VERSE_ENTRY_SIZE);
+        return v < lo ? lo : v > hi ? hi : v;
 }
 
-static unsigned int bible_get_book_first_chapter(int book_index)
+static void
+ref_name(char *to, ref_t r)
 {
-	const unsigned char *p = bible_book_entry_ptr(book_index);
-	return rd32_le(p + 0);
+        (void)sprintf(to, "%s %d:%d", book_names[r.book], r.chapter + 1, r.verse + 1);
 }
 
-static unsigned short bible_get_book_chapter_count(int book_index)
+static void
+background(int pic, int shade)
 {
-	const unsigned char *p = bible_book_entry_ptr(book_index);
-	return rd16_le(p + 4);
+        gfx_background(pic, _panels, 3, shade);
 }
 
-static unsigned int bible_get_chapter_first_verse(unsigned int chapter_global_index)
+static void
+book_background(int shade)
 {
-	const unsigned char *p = bible_chapter_entry_ptr(chapter_global_index);
-	return rd32_le(p + 0);
+        background(PIC_BOOKS + _book * 2 + _variant, shade);
 }
 
-static unsigned short bible_get_chapter_verse_count(unsigned int chapter_global_index)
+/* a short notice at the foot of the screen */
+static const char *_notice;
+static int _notice_left;
+
+static void
+notice(const char *s)
 {
-	const unsigned char *p = bible_chapter_entry_ptr(chapter_global_index);
-	return rd16_le(p + 4);
+        _notice = s;
+        _notice_left = 120;
+        _dirty = true;
 }
 
-static unsigned int bible_get_verse_offset(unsigned int verse_global_index)
+static bool _unsaved;
+static int _still;                      /* frames since the position last moved */
+
+static void
+save_now(bool tell)
 {
-	return rd32_le(bible_verse_offset_ptr(verse_global_index));
+        const save_status_t st = save_write();
+
+        _unsaved = false;
+        if (tell && st != SAVE_OK) {
+                notice(st == SAVE_FULL ? "Memória do console cheia: não salvo" : "Sem memória de backup: não salvo");
+        }
 }
 
-static bool bible_load_index(void)
+/* ---- home ---- */
+
+static int _home_item;
+
+static void
+home_enter(void)
 {
-	jo_file file;
-	int got = 0;
-	int want;
-	int r;
-	unsigned int expected_size;
+        static const rect_t menu = { 66, 91, 188, 90 };
 
-	if (!jo_fs_open(&file, "BIBLE.IDX"))
-		return false;
-	if (file.size <= 0 || file.size >= (int)(sizeof(g_bible_idx) - 1))
-	{
-		jo_fs_close(&file);
-		jo_core_error("BIBLE.IDX muito grande");
-		return false;
-	}
-
-	want = file.size;
-	while (got < want)
-	{
-		r = jo_fs_read_next_bytes(&file, (char *)g_bible_idx + got, (unsigned int)(want - got));
-		if (r <= 0)
-			break;
-		got += r;
-	}
-	jo_fs_close(&file);
-	g_bible_idx[want] = 0;
-	g_bible_idx_size = want;
-
-	if (got != want)
-	{
-		jo_core_error("BIBLE.IDX leitura incompleta");
-		return false;
-	}
-
-	if (!(g_bible_idx[0] == 'B' && g_bible_idx[1] == 'I' && g_bible_idx[2] == 'B' &&
-	      g_bible_idx[3] == '1'))
-	{
-		jo_core_error("BIBLE.IDX bad magic");
-		return false;
-	}
-
-	if (rd16_le(g_bible_idx + 4) != 1)
-	{
-		jo_core_error("BIBLE.IDX bad version");
-		return false;
-	}
-
-	g_bible_book_count = rd16_le(g_bible_idx + 6);
-	g_bible_chapter_count = rd32_le(g_bible_idx + 8);
-	g_bible_verse_count = rd32_le(g_bible_idx + 12);
-	g_bible_text_size = rd32_le(g_bible_idx + 16);
-
-	if (g_bible_book_count != BIBLE_EXPECTED_BOOK_COUNT ||
-	    g_bible_chapter_count != BIBLE_EXPECTED_CHAPTER_COUNT)
-	{
-		jo_core_error("BIBLE.IDX counts mismatch");
-		return false;
-	}
-
-	expected_size = (unsigned int)(BIBLE_IDX_HEADER_SIZE +
-				       (g_bible_book_count * BIBLE_BOOK_ENTRY_SIZE) +
-				       (g_bible_chapter_count * BIBLE_CHAPTER_ENTRY_SIZE) +
-				       (g_bible_verse_count * BIBLE_VERSE_ENTRY_SIZE));
-	if ((unsigned int)g_bible_idx_size != expected_size)
-	{
-		jo_core_error("BIBLE.IDX size mismatch");
-		return false;
-	}
-
-	g_bible_book_table = g_bible_idx + BIBLE_IDX_HEADER_SIZE;
-	g_bible_chapter_table = g_bible_book_table + (g_bible_book_count * BIBLE_BOOK_ENTRY_SIZE);
-	g_bible_verse_offsets = g_bible_chapter_table + (g_bible_chapter_count * BIBLE_CHAPTER_ENTRY_SIZE);
-
-	g_bible_loaded = true;
-	return true;
+        _screen = S_HOME;
+        gfx_background(PIC_COVER, &menu, 1, 14);
+        _dirty = true;
 }
 
-static jo_palette *tga_palette_handling_callback(void)
+static void
+home_draw(void)
 {
-	/* Avoid consuming multiple palette IDs if called more than once. */
-	if (g_font_palette.data == JO_NULL)
-		jo_create_palette(&g_font_palette);
-	return (&g_font_palette);
+        char last[48], marks[32];
+        const char *const items[] = { last, "Livros", "Pesquisar", marks, "Sobre e controles" };
+
+        if (save.last == VERSE_NONE) {
+                (void)strcpy(last, "Começar: Gênesis 1");
+        } else {
+                (void)strcpy(last, "Continuar: ");
+                ref_name(last + strlen(last), bible_ref(save.last));
+                if (gfx_width(last) > 172) {
+                        ref_name(last, bible_ref(save.last));
+                }
+        }
+        (void)sprintf(marks, save.count > 0 ? "Marcadores (%d)" : "Marcadores", save.count);
+        for (int i = 0; i < 5; i++) {
+                const int y = 94 + i * 17;
+
+                if (i == _home_item) {
+                        gfx_box(70, y, 180, 16, C_FILL);
+                }
+                gfx_center(70, y + 1, 180, items[i], i == _home_item ? C_INK : C_TEXT);
+        }
+        gfx_center(0, 188, SCREEN_W, "© Eliel 2026", C_DIM);
 }
 
-static void load_fonts(void)
+static void books_enter(void);
+static void read_enter(uint16_t id, screen_t back);
+static void search_enter(void);
+static void marks_enter(void);
+static void about_enter(void);
+
+static void
+home_input(uint16_t b)
 {
-	jo_img_8bits img;
-
-	img.data = JO_NULL;
-	jo_tga_8bits_loader(&img, JO_ROOT_DIR, "FONT.TGA",
-			    SATURN_FONT_TGA_TRANSPARENT_COLOR_INDEX_IN_PALETTE);
-
-	jo_vdp2_set_nbg2_8bits_font(&img, (char *)SATURN_FONT_MAPPING_STR,
-				    g_font_palette.id, false, true);
-	jo_free_img(&img);
+        if (b & B_UP) _home_item = (_home_item + 4) % 5;
+        if (b & B_DOWN) _home_item = (_home_item + 1) % 5;
+        if (b & (B_A | B_C | B_START)) {
+                switch (_home_item) {
+                case 0: read_enter(save.last == VERSE_NONE ? 0 : save.last, S_CHAPTERS); break;
+                case 1: books_enter(); break;
+                case 2: search_enter(); break;
+                case 3: marks_enter(); break;
+                default: about_enter(); break;
+                }
+        }
 }
 
-static void load_ui_sprites(void)
+/* ---- books: two columns of ten, Old and New Testament never on the same page ---- */
+
+#define BOOK_ROWS 10
+#define NT_FIRST 39
+
+static const struct {
+        uint8_t first, count, rows;
+} _book_pages[] = { { 0, 20, 10 }, { 20, 19, 10 }, { 39, 14, 7 }, { 53, 13, 7 } };
+
+static int
+book_page(void)
 {
-	if (g_ui_card_sprite >= 0 && g_ui_card_sel_sprite >= 0)
-		return;
-	g_ui_card_sprite = jo_sprite_add_tga("UI", "CARD.TGA", JO_COLOR_Transparent);
-	g_ui_card_sel_sprite = jo_sprite_add_tga("UI", "CARDSEL.TGA", JO_COLOR_Transparent);
-	if (g_ui_card_sprite < 0 || g_ui_card_sel_sprite < 0)
-		jo_core_error("Falha ao carregar UI/CARD*.TGA");
+        int p = 0;
+
+        while (p < 3 && _book >= _book_pages[p + 1].first) {
+                p++;
+        }
+        return p;
 }
 
-static void ui_draw_card_quad(const int sprite_id, const int x, const int y, const int w, const int h,
-			      const int tilt_px)
+static void
+books_enter(void)
 {
-	jo_pos2D_fixed p[4];
-	int x0 = x;
-	int y0 = y;
-	int x1 = x + w - 1;
-	int y1 = y + h - 1;
-	int tl = x0 + tilt_px;
-	int tr = x1 - tilt_px;
-
-	if (tr < tl)
-	{
-		tl = x0;
-		tr = x1;
-	}
-
-	p[0].x = jo_int2fixed(tl);
-	p[0].y = jo_int2fixed(y0);
-	p[1].x = jo_int2fixed(tr);
-	p[1].y = jo_int2fixed(y0);
-	p[2].x = jo_int2fixed(x1);
-	p[2].y = jo_int2fixed(y1);
-	p[3].x = jo_int2fixed(x0);
-	p[3].y = jo_int2fixed(y1);
-
-	jo_sprite_draw_4p_fixed(sprite_id, p, jo_int2fixed(UI_CARD_Z), false);
+        _screen = S_BOOKS;
+        _variant ^= 1;
+        background(_variant ? PIC_MENU_B : PIC_MENU_A, SHADE_MENU);
+        _dirty = true;
 }
 
-static void set_background_from_cd(const char *dir, const char *filename)
+static void
+books_draw(void)
 {
-	jo_img bg;
+        const int p = book_page(), rows = _book_pages[p].rows;
+        const int pitch = rows == BOOK_ROWS ? 15 : 20, top = BODY.y + (BODY.h - rows * pitch) / 2;
+        char right[8];
 
-	bg.data = JO_NULL;
-	jo_tga_loader(&bg, dir, filename, JO_COLOR_Transparent);
-	jo_set_background_sprite(&bg, 0, 0);
-	jo_free_img(&bg);
+        (void)sprintf(right, "%d/4", p + 1);
+        header(p < 2 ? "Antigo Testamento" : "Novo Testamento", right);
+        for (int i = 0; i < _book_pages[p].count; i++) {
+                const int x = SAFE_X0 + 6 + i / rows * 139, y = top + i % rows * pitch + (pitch - 15) / 2;
+                const bool on = _book_pages[p].first + i == _book;
+
+                if (on) {
+                        gfx_box(x, y, 137, 15, C_FILL);
+                }
+                gfx_text(x + 7, y, book_names[_book_pages[p].first + i], on ? C_INK : C_TEXT);
+        }
+        FOOTER("A", "abrir", "B", "voltar", "L", "", "R", "página");
 }
 
-static bool try_set_background_from_cd(const char *dir, const char *filename)
-{
-	jo_img bg;
-	t_tga_error_code code;
+static void chapters_enter(void);
 
-	bg.data = JO_NULL;
-	code = jo_tga_loader(&bg, dir, filename, JO_COLOR_Transparent);
-	if (code != JO_TGA_OK)
-	{
-		if (bg.data != JO_NULL)
-			jo_free_img(&bg);
-		return false;
-	}
-	jo_set_background_sprite(&bg, 0, 0);
-	jo_free_img(&bg);
-	return true;
+static void
+books_input(uint16_t b)
+{
+        const int p = book_page(), rows = _book_pages[p].rows;
+        const int at = _book - _book_pages[p].first;
+        int to = _book;
+
+        if (b & (B_A | B_C | B_START)) {
+                _chapter = 0;
+                chapters_enter();
+                return;
+        }
+        if (b & B_B) {
+                home_enter();
+                return;
+        }
+        if (b & B_UP) to = _book - 1;
+        if (b & B_DOWN) to = _book + 1;
+        if (b & B_RIGHT) {
+                to = at < rows ? _book + rows : p < 3 ? _book_pages[p + 1].first + at % rows : _book;
+                to = at < rows ? limit(to, 0, _book_pages[p].first + _book_pages[p].count - 1) : to;
+        }
+        if (b & B_LEFT) {
+                to = at >= rows ? _book - rows : _book;
+                if (at < rows && p > 0) {
+                        to = limit(_book_pages[p - 1].first + _book_pages[p - 1].rows + at % rows, 0, _book_pages[p].first - 1);
+                }
+        }
+        if (b & B_R) to = _book_pages[(p + 1) % 4].first;
+        if (b & B_L) to = _book_pages[(p + 3) % 4].first;
+        _book = (to + BOOKS) % BOOKS;
 }
 
-static void seed_rng_from_time(void)
+/* ---- chapters: ten to a row, so the tens line up ---- */
+
+#define CH_COLS 10
+#define CH_ROWS 8
+#define CH_PAGE (CH_COLS * CH_ROWS)
+
+static void
+chapters_enter(void)
 {
-	/* Saturn has no RTC in typical setups; ticks + FRC vary with user timing. */
-	jo_random_seed = (int)(jo_get_ticks() ^ (unsigned int)jo_time_get_frc());
+        _screen = S_CHAPTERS;
+        book_background(SHADE_MENU);
+        _dirty = true;
 }
 
-static void apply_random_bookmenu_background(void)
+static void
+chapters_draw(void)
 {
-	int pick;
+        const int total = bible_chapters(_book), first = _chapter / CH_PAGE * CH_PAGE;
+        char s[24];
 
-	seed_rng_from_time();
-	pick = jo_random(2); /* 1..2 */
+        (void)sprintf(s, total == 1 ? "%d capítulo" : "%d capítulos", total);
+        header(book_names[_book], s);
+        for (int i = first; i < total && i < first + CH_PAGE; i++) {
+                const int x = SAFE_X0 + 9 + (i - first) % CH_COLS * 27, y = BODY.y + 5 + (i - first) / CH_COLS * 19;
+                const bool on = i == _chapter;
 
-	/*
-	 * With only 2 images, if you want the background to always change
-	 * each time the menu opens, flipping when it repeats guarantees it.
-	 */
-	if (g_last_bookmenu_bg != 0 && pick == g_last_bookmenu_bg)
-		pick = (pick == 1) ? 2 : 1;
-	g_last_bookmenu_bg = pick;
-
-	if (pick == 1)
-		set_background_from_cd("BOOKMENU", "A.TGA");
-	else
-		set_background_from_cd("BOOKMENU", "B.TGA");
+                if (on) {
+                        gfx_box(x, y + 1, 26, 17, C_FILL);
+                }
+                (void)sprintf(s, "%d", i + 1);
+                gfx_center(x, y + 2, 27, s, on ? C_INK : C_TEXT);
+        }
+        if (total > CH_PAGE) {
+                FOOTER("A", "ler", "B", "livros", "L", "", "R", "página");
+        } else {
+                FOOTER("A", "ler", "B", "livros");
+        }
 }
 
-static void apply_book_background(int book_index)
+static void
+chapters_input(uint16_t b)
 {
-	char filename[16];
-	int pick;
-	int first;
-	int second;
+        const int last = bible_chapters(_book) - 1;
+        int to = _chapter;
 
-	/* Book images are synced to the CD as:
-	 *   cd/BOOKS/B01A.TGA and cd/BOOKS/B01B.TGA (etc)
-	 */
-	seed_rng_from_time();
-	pick = jo_random(2); /* 1..2 */
-	if (g_last_book_bg_variant != 0 && pick == g_last_book_bg_variant)
-		pick = (pick == 1) ? 2 : 1;
-	g_last_book_bg_variant = pick;
-
-	first = pick;
-	second = (pick == 1) ? 2 : 1;
-
-	sprintf(filename, "B%02d%c.TGA", book_index + 1, (first == 1) ? 'A' : 'B');
-	if (try_set_background_from_cd("BOOKS", filename))
-		return;
-	sprintf(filename, "B%02d%c.TGA", book_index + 1, (second == 1) ? 'A' : 'B');
-	(void)try_set_background_from_cd("BOOKS", filename);
+        if (b & (B_A | B_C | B_START)) {
+                read_enter(bible_verse_id(_book, _chapter, 0), S_CHAPTERS);
+                return;
+        }
+        if (b & B_B) {
+                books_enter();
+                return;
+        }
+        if (b & B_LEFT) to--;
+        if (b & B_RIGHT) to++;
+        if ((b & B_UP) && to >= CH_COLS) to -= CH_COLS;
+        if ((b & B_DOWN) && to / CH_COLS < last / CH_COLS) to += CH_COLS;
+        if (b & B_L) to -= CH_PAGE;
+        if (b & B_R) to += CH_PAGE;
+        _chapter = limit(to, 0, last);
 }
 
-static void read_lines_clear(void)
+/* ---- reading ---- */
+
+#define VIEW_ROWS 12
+#define VIEW_Y (BODY.y + 2)
+#define VIEW_X (SAFE_X0 + 13)
+#define VIEW_W (SAFE_X1 - 12 - VIEW_X)
+#define LINES_MAX 2000
+#define VERSES_MAX 200
+
+typedef struct {
+        uint16_t start;                 /* in the chapter's text */
+        uint8_t len, verse;
+} line_t;
+
+static line_t *const _lines = (line_t *)LW_LINES;
+static int _line_count;
+static uint16_t _verse_start[VERSES_MAX], _verse_line[VERSES_MAX + 1];
+static const char *_text;
+static int _verses, _verse;             /* in this chapter; the marked one */
+static int _top;                        /* first line on screen */
+static int _scroll;                     /* pixels on screen now, on its way to _top */
+static screen_t _back;                  /* where B goes */
+
+/* how much of s fits in w pixels, broken at a space when there is one */
+static int
+wrap(const char *s, int w)
 {
-	g_read_line_count = 0;
-	g_read_scroll = 0;
+        int len = 0, fit = 0;
+
+        while (s[len] != '\0') {
+                int word = len;
+
+                while (s[word] != '\0' && s[word] != ' ') {
+                        word++;
+                }
+                if (gfx_run_width(s, word) > w) {
+                        break;
+                }
+                fit = word;
+                while (s[word] == ' ') {
+                        word++;
+                }
+                len = word;
+        }
+        if (fit == 0) {                 /* one word wider than the line */
+                while (s[fit] != '\0' && gfx_run_width(s, fit + 1) <= w) {
+                        fit++;
+                }
+        }
+        return fit;
 }
 
-static void read_lines_add(const char *s)
+static int
+number_width(int verse)
 {
-	int i;
-	char *dst;
+        char n[8];
 
-	if (g_read_line_count >= READ_MAX_LINES)
-		return;
-	dst = g_read_lines[g_read_line_count++];
-	for (i = 0; i < READ_MAX_COLS && s[i] != '\0'; ++i)
-		dst[i] = s[i];
-	dst[i] = '\0';
+        (void)sprintf(n, "%d", verse + 1);
+        return gfx_width(n) + 5;
 }
 
-static void read_lines_add_wrapped_verse(int verse_num, const char *verse_text)
+static void
+read_load(int verse)
 {
-	char prefix[8];
-	const int prefix_len = sprintf(prefix, "%d ", verse_num);
-	const int indent = (prefix_len < READ_MAX_COLS) ? prefix_len : (READ_MAX_COLS - 1);
-	int pos = 0;
-	bool first = true;
+        _verses = bible_verses(_book, _chapter);
+        _verse = limit(verse, 0, _verses - 1);
+        _text = bible_chapter(_book, _chapter, _verse_start);
+        _line_count = 0;
+        for (int v = 0; v < _verses; v++) {
+                _verse_line[v] = _line_count;
+                if (_text == NULL) {
+                        continue;
+                }
 
-	while (verse_text[pos] == ' ')
-		++pos;
+                const char *s = _text + _verse_start[v];
+                int w = VIEW_W - number_width(v);
 
-	while (verse_text[pos] != '\0')
-	{
-		char line[READ_MAX_COLS + 1];
-		int col = 0;
-		int remaining;
-		int end;
-		int last_space = -1;
-		int j;
+                do {
+                        const int len = wrap(s, w);
 
-		if (first)
-		{
-			for (j = 0; j < prefix_len && col < READ_MAX_COLS; ++j)
-				line[col++] = prefix[j];
-		}
-		else
-		{
-			for (j = 0; j < indent && col < READ_MAX_COLS; ++j)
-				line[col++] = ' ';
-		}
-
-		remaining = READ_MAX_COLS - col;
-		if (remaining <= 0)
-		{
-			line[READ_MAX_COLS] = '\0';
-			read_lines_add(line);
-			first = false;
-			break;
-		}
-		end = pos;
-		for (j = 0; verse_text[end] != '\0' && j < remaining; ++j, ++end)
-		{
-			if (verse_text[end] == ' ')
-				last_space = end;
-		}
-		if (verse_text[end] != '\0' && last_space > pos)
-			end = last_space;
-
-		for (j = pos; j < end && col < READ_MAX_COLS; ++j)
-			line[col++] = verse_text[j];
-		line[col] = '\0';
-
-		read_lines_add(line);
-
-		pos = end;
-		while (verse_text[pos] == ' ')
-			++pos;
-		first = false;
-	}
+                        _lines[_line_count++] = (line_t){ .start = s - _text, .len = len, .verse = v };
+                        s += len;
+                        while (*s == ' ') {
+                                s++;
+                        }
+                        w = VIEW_W;
+                } while (*s != '\0' && _line_count < LINES_MAX);
+        }
+        _verse_line[_verses] = _line_count;
 }
 
-static void input_update(void)
+static int
+top_max(void)
 {
-	int i;
-
-	for (i = 0; i < KEY_COUNT; ++i)
-	{
-		input_key_state *st = &g_input[i];
-		const bool held_now = jo_is_pad1_key_pressed(st->key);
-
-		st->prev_held = st->held;
-		st->held = held_now;
-
-		if (!held_now)
-		{
-			st->frames_held = 0;
-			continue;
-		}
-
-		if (!st->prev_held)
-		{
-			/* First frame held: 0 */
-			st->frames_held = 0;
-		}
-		else if (st->frames_held < 0xFFFF)
-		{
-			++st->frames_held;
-		}
-	}
+        return _line_count > VIEW_ROWS ? _line_count - VIEW_ROWS : 0;
 }
 
-static __jo_force_inline bool input_just_pressed(const input_key_id id)
+/* bring the marked verse on screen, moving as little as possible */
+static void
+read_follow(void)
 {
-	return (g_input[id].held && !g_input[id].prev_held);
+        const int first = _verse_line[_verse], end = _verse_line[_verse + 1];
+
+        if (end > _top + VIEW_ROWS) _top = end - VIEW_ROWS;
+        if (first < _top || end - first > VIEW_ROWS) _top = first;
+        _top = limit(_top, 0, top_max());
 }
 
-static bool input_repeat(const input_key_id id, const unsigned short delay, const unsigned short interval)
+static void
+read_moved(void)
 {
-	const input_key_state *st = &g_input[id];
-
-	if (st->held && !st->prev_held)
-		return true;
-	if (!st->held)
-		return false;
-	if (st->frames_held < delay)
-		return false;
-	if (interval == 0)
-		return false;
-	return (((unsigned short)(st->frames_held - delay) % interval) == 0);
+        save.last = bible_verse_id(_book, _chapter, _verse);
+        _unsaved = true;
+        _still = 0;
 }
 
-static void bible_load_current_chapter_lines(void)
+static void
+read_enter(uint16_t id, screen_t back)
 {
-	static char verse_buf[8192];
-	jo_file file;
-	unsigned int book_first_chapter;
-	unsigned int chapter_global;
-	unsigned int verse_first;
-	unsigned int verse_idx;
-	unsigned int verse_off;
-	unsigned int next_off;
-	unsigned int len;
-	unsigned int file_pos;
-	unsigned short chapter_count;
-	unsigned short verse_count;
-	int v;
+        const ref_t r = bible_ref(id);
 
-	read_lines_clear();
-
-	if (!g_bible_loaded)
-	{
-		read_lines_add("BIBLE.IDX nao carregada");
-		return;
-	}
-
-	book_first_chapter = bible_get_book_first_chapter(g_book_selected);
-	chapter_count = bible_get_book_chapter_count(g_book_selected);
-	if (g_chapter_selected < 0 || g_chapter_selected >= (int)chapter_count)
-	{
-		read_lines_add("Capitulo invalido");
-		return;
-	}
-	chapter_global = book_first_chapter + (unsigned int)g_chapter_selected;
-	verse_first = bible_get_chapter_first_verse(chapter_global);
-	verse_count = bible_get_chapter_verse_count(chapter_global);
-
-	if (verse_first >= g_bible_verse_count || verse_count == 0)
-	{
-		read_lines_add("Indice de versiculos invalido");
-		return;
-	}
-
-	if (!jo_fs_open(&file, "BIBLE.BIN"))
-	{
-		read_lines_add("Falha ao abrir BIBLE.BIN");
-		return;
-	}
-
-	verse_off = bible_get_verse_offset(verse_first);
-	if (!jo_fs_seek_forward(&file, verse_off))
-	{
-		jo_fs_close(&file);
-		read_lines_add("Seek falhou");
-		return;
-	}
-	file_pos = verse_off;
-
-	for (v = 0; v < (int)verse_count; ++v)
-	{
-		unsigned int want;
-		int got;
-
-		verse_idx = verse_first + (unsigned int)v;
-		verse_off = bible_get_verse_offset(verse_idx);
-		if ((verse_idx + 1) < g_bible_verse_count)
-			next_off = bible_get_verse_offset(verse_idx + 1);
-		else
-			next_off = g_bible_text_size;
-
-		if (next_off <= verse_off || next_off > g_bible_text_size)
-			continue;
-		if (verse_off < file_pos)
-		{
-			read_lines_add("Indice de CD regressivo");
-			break;
-		}
-		if (verse_off > file_pos)
-		{
-			const unsigned int skip = verse_off - file_pos;
-			if (!jo_fs_seek_forward(&file, skip))
-			{
-				read_lines_add("Seek de versiculo falhou");
-				break;
-			}
-			file_pos = verse_off;
-		}
-		len = next_off - verse_off;
-
-		want = len;
-		if (want >= (sizeof(verse_buf) - 1))
-			want = (unsigned int)(sizeof(verse_buf) - 1);
-
-		got = jo_fs_read_next_bytes(&file, verse_buf, want);
-		if (got <= 0)
-		{
-			read_lines_add("Leitura interrompida");
-			break;
-		}
-		verse_buf[got] = '\0';
-		file_pos += (unsigned int)got;
-
-		if ((unsigned int)got < len)
-		{
-			const unsigned int skip_tail = len - (unsigned int)got;
-			if (!jo_fs_seek_forward(&file, skip_tail))
-			{
-				read_lines_add("Skip de versiculo falhou");
-				break;
-			}
-			file_pos += skip_tail;
-		}
-
-		read_lines_add_wrapped_verse(v + 1, verse_buf);
-		if (g_read_line_count >= READ_MAX_LINES)
-			break;
-	}
-
-	jo_fs_close(&file);
+        _screen = S_READ;
+        _back = back;
+        _book = r.book;
+        _chapter = r.chapter;
+        book_background(SHADE_READ);
+        read_load(r.verse);
+        _top = r.verse > 0 && _verse_line[r.verse] > 0 ? _verse_line[r.verse] - 1 : 0;
+        read_follow();
+        _scroll = _top * LINE_H;
+        read_moved();
+        _dirty = true;
 }
 
-static void enter_main_menu(void)
+/* to the next (+1) or previous (-1) chapter, across books; at_end: land on its last page */
+static void
+read_turn(int d, bool at_end)
 {
-	g_screen = SCREEN_MAIN_MENU;
-	/* Slightly darken the background for better text contrast. */
-	jo_set_screen_color_filter_a(JO_NBG1_SCREEN, -48, -48, -48);
-	/* Prefer the provided UI background if present on CD. */
-	if (!try_set_background_from_cd("UI", "MAIN.TGA"))
-		jo_clear_background(JO_COLOR_Black);
-	g_needs_redraw = true;
+        const int book = _book;
+        int to = _chapter + d;
+
+        if (to < 0) {
+                if (_book == 0) {
+                        return;
+                }
+                _book--;
+                to = bible_chapters(_book) - 1;
+        } else if (to >= bible_chapters(_book)) {
+                if (_book == BOOKS - 1) {
+                        return;
+                }
+                _book++;
+                to = 0;
+        }
+        _chapter = to;
+        if (_book != book) {
+                book_background(SHADE_READ);
+        }
+        read_load(0);
+        _top = at_end ? top_max() : 0;
+        if (at_end) {
+                while (_verse < _verses - 1 && _verse_line[_verse] < _top) {
+                        _verse++;
+                }
+        }
+        _scroll = _top * LINE_H;
+        read_moved();
 }
 
-static void enter_book_menu(void)
+static void
+read_draw(void)
 {
-	g_screen = SCREEN_BOOK_MENU;
-	apply_random_bookmenu_background();
-	/* Darken the menu background a bit to improve readability. */
-	jo_set_screen_color_filter_a(JO_NBG1_SCREEN, -64, -64, -64);
-	g_needs_redraw = true;
+        char title[40], right[24];
+
+        (void)sprintf(title, "%s %d", book_names[_book], _chapter + 1);
+        (void)sprintf(right, "versículo %d/%d", _verse + 1, _verses);
+        header(title, right);
+        if (_text == NULL) {
+                gfx_center(0, BODY.y + 70, SCREEN_W, "Não foi possível ler o disco.", C_TEXT);
+        }
+        gfx_clip(VIEW_Y, VIEW_Y + VIEW_ROWS * LINE_H);
+        for (int i = _scroll / LINE_H; i < _line_count && i <= _scroll / LINE_H + VIEW_ROWS; i++) {
+                const line_t *l = &_lines[i];
+                const int y = VIEW_Y + i * LINE_H - _scroll;
+                const bool on = l->verse == _verse;
+                int x = VIEW_X;
+
+                if (on) {
+                        gfx_fill(SAFE_X0 + 6, y, 3, LINE_H, C_GOLD);
+                }
+                if (i == _verse_line[l->verse]) {
+                        char n[8];
+
+                        (void)sprintf(n, "%d", l->verse + 1);
+                        if (save_mark_find(bible_verse_id(_book, _chapter, l->verse)) >= 0) {
+                                gfx_box(x - 2, y + 1, gfx_width(n) + 4, 12, C_FILL);
+                                gfx_text(x, y, n, C_INK);
+                        } else {
+                                gfx_text(x, y, n, C_GOLD);
+                        }
+                        x += number_width(l->verse);
+                }
+                gfx_run(x, y, _text + l->start, l->len, C_TEXT);
+        }
+        gfx_clip(0, SCREEN_H);
+        scrollbar(_scroll, VIEW_ROWS * LINE_H, _line_count * LINE_H);
+        FOOTER("A", "marcar", "B", "voltar", GLYPH_LEFT, "", GLYPH_RIGHT, "página", "L", "", "R", "cap.");
 }
 
-static void enter_chapter_menu(bool reset_selection)
+static void
+read_input(uint16_t b)
 {
-	unsigned short chapter_count = 0;
-	const int page_size = CHAPTER_GRID_PAGE_SIZE;
+        const int top = _top, verse = _verse;
 
-	g_screen = SCREEN_CHAPTER_MENU;
-	apply_book_background(g_book_selected);
-	/* Darken the background a bit to improve contrast with white font. */
-	jo_set_screen_color_filter_a(JO_NBG1_SCREEN, -64, -64, -64);
+        if (b & B_B) {
+                save_now(false);
+                switch (_back) {
+                case S_RESULTS: _screen = S_RESULTS; background(PIC_MENU_B, SHADE_MENU); break;
+                case S_MARKS: marks_enter(); break;
+                default: chapters_enter(); break;
+                }
+                _dirty = true;
+                return;
+        }
+        if (b & B_START) {
+                save_now(false);
+                home_enter();
+                return;
+        }
+        if (_text == NULL) {
+                return;
+        }
+        if (b & (B_A | B_C)) {
+                const uint16_t id = bible_verse_id(_book, _chapter, _verse);
 
-	if (g_bible_loaded)
-		chapter_count = bible_get_book_chapter_count(g_book_selected);
-
-	if (reset_selection || !g_bible_loaded || chapter_count == 0)
-	{
-		g_chapter_selected = 0;
-		g_chapter_scroll = 0;
-	}
-	else if (g_chapter_selected < 0 || g_chapter_selected >= (int)chapter_count)
-	{
-		g_chapter_selected = 0;
-		g_chapter_scroll = 0;
-	}
-
-	/* Keep selection on a page boundary for the horizontal grid UI. */
-	if (page_size > 0)
-		g_chapter_scroll = (g_chapter_selected / page_size) * page_size;
-	else
-		g_chapter_scroll = 0;
-	if (g_chapter_scroll < 0)
-		g_chapter_scroll = 0;
-
-	g_needs_redraw = true;
+                if (!save_mark_toggle(id)) {
+                        notice("Os 40 marcadores estão em uso");
+                } else {
+                        notice(save_mark_find(id) >= 0 ? "Versículo marcado" : "Marcador removido");
+                        save_now(true);
+                }
+                return;
+        }
+        if (b & B_L) {
+                read_turn(-1, false);
+                return;
+        }
+        if (b & B_R) {
+                read_turn(1, false);
+                return;
+        }
+        if (b & B_DOWN) {
+                if (_verse_line[_verse + 1] > _top + VIEW_ROWS) {       /* longer than the screen: go through it */
+                        _top = limit(_top + 3, 0, top_max());
+                } else if (_verse < _verses - 1) {
+                        _verse++;
+                        read_follow();
+                }
+        }
+        if (b & B_UP) {
+                if (_verse_line[_verse] < _top) {
+                        _top = limit(_top - 3, _verse_line[_verse], top_max());
+                } else if (_verse > 0) {
+                        _verse--;
+                        read_follow();
+                }
+        }
+        if (b & B_RIGHT) {
+                if (_top >= top_max()) {
+                        read_turn(1, false);
+                        return;
+                }
+                _top = limit(_top + VIEW_ROWS - 1, 0, top_max());
+                while (_verse < _verses - 1 && _verse_line[_verse] < _top) {
+                        _verse++;
+                }
+        }
+        if (b & B_LEFT) {
+                if (_top == 0) {
+                        read_turn(-1, true);
+                        return;
+                }
+                _top = limit(_top - VIEW_ROWS + 1, 0, top_max());
+                while (_verse > 0 && _verse_line[_verse - 1] >= _top) {
+                        _verse--;
+                }
+        }
+        if (_top != top || _verse != verse) {
+                read_moved();
+        }
 }
 
-static void enter_reading(void)
+static void
+read_tick(void)
 {
-	g_screen = SCREEN_READING;
-	/* Keep the book background (set in chapter menu) for context. */
-	jo_set_screen_color_filter_a(JO_NBG1_SCREEN, -96, -96, -96);
-	bible_load_current_chapter_lines();
-	g_needs_redraw = true;
+        const int d = _top * LINE_H - _scroll;
+
+        if (d != 0) {
+                _scroll += d / 3 != 0 ? d / 3 : d > 0 ? 1 : -1;
+                _dirty = true;
+        }
+        if (_unsaved && ++_still > 180) {       /* stopped to read: keep the place */
+                save_now(false);
+        }
 }
 
-static void book_menu_move_selection(int delta)
+/* ---- search ---- */
+
+#define KEY_COLS 7
+#define KEYS 28
+#define SPACE_KEY 26
+#define ERASE_KEY 27
+#define SUGGEST_MAX 6
+
+static char _query[QUERY_MAX + 1];
+static int _query_len;
+static int _key;
+static uint16_t _suggest[SUGGEST_MAX];
+static int _suggest_count;
+static int _suggest_at = -1;            /* the chosen one, -1: on the keyboard */
+
+static int
+query_word(void)                        /* where the last word starts */
 {
-	const int next = g_book_selected + delta;
+        int i = _query_len;
 
-	if (next < 0 || next >= BOOK_COUNT)
-		return;
-	g_book_selected = next;
-
-	if (g_book_selected < g_book_scroll)
-		g_book_scroll = g_book_selected;
-	else if (g_book_selected >= (g_book_scroll + VISIBLE_BOOKS))
-		g_book_scroll = g_book_selected - (VISIBLE_BOOKS - 1);
-
-	if (g_book_scroll < 0)
-		g_book_scroll = 0;
-	if (g_book_scroll > (BOOK_COUNT - VISIBLE_BOOKS))
-		g_book_scroll = (BOOK_COUNT - VISIBLE_BOOKS);
-	if (g_book_scroll < 0)
-		g_book_scroll = 0;
-
-	g_needs_redraw = true;
+        while (i > 0 && _query[i - 1] != ' ') {
+                i--;
+        }
+        return i;
 }
 
-static void chapter_menu_move_selection(int delta)
+static void
+query_changed(void)
 {
-	unsigned short chapter_count;
-	int next;
-	const int page_size = CHAPTER_GRID_PAGE_SIZE;
+        const int w = query_word();
 
-	if (!g_bible_loaded)
-		return;
-
-	chapter_count = bible_get_book_chapter_count(g_book_selected);
-	if (chapter_count == 0)
-		return;
-
-	next = g_chapter_selected + delta;
-	if (next < 0)
-		next = 0;
-	else if (next >= (int)chapter_count)
-		next = (int)chapter_count - 1;
-
-	g_chapter_selected = next;
-
-	if (page_size > 0)
-		g_chapter_scroll = (g_chapter_selected / page_size) * page_size;
-	else
-		g_chapter_scroll = 0;
-
-	g_needs_redraw = true;
+        _query[_query_len] = '\0';
+        _suggest_count = search_suggest(_query + w, _query_len - w, _suggest, SUGGEST_MAX);
+        _suggest_at = -1;
 }
 
-static __jo_force_inline int reading_max_scroll(void)
+static void
+query_add(char c)
 {
-	return JO_MAX(0, g_read_line_count - READ_VISIBLE_LINES);
+        if (_query_len < QUERY_MAX && (c != ' ' || (_query_len > 0 && _query[_query_len - 1] != ' '))) {
+                _query[_query_len++] = c;
+                query_changed();
+        }
 }
 
-static void reading_change_chapter(int delta)
+static void
+query_erase(void)
 {
-	unsigned short chapter_count;
-	int next;
-
-	if (!g_bible_loaded)
-		return;
-
-	chapter_count = bible_get_book_chapter_count(g_book_selected);
-	if (chapter_count == 0)
-		return;
-
-	next = g_chapter_selected + delta;
-	if (next < 0 || next >= (int)chapter_count)
-		return;
-
-	g_chapter_selected = next;
-	bible_load_current_chapter_lines();
-	g_needs_redraw = true;
+        if (_query_len > 0) {
+                _query_len--;
+                query_changed();
+        }
 }
 
-static void handle_input(void)
+static void
+query_take(int suggestion)
 {
-	if (!jo_is_pad1_available())
-		return;
+        const char *s = search_word(_suggest[suggestion]);
+        const int w = query_word();
 
-	input_update();
-
-	switch (g_screen)
-	{
-	case SCREEN_MAIN_MENU:
-		if (input_just_pressed(KEY_A) || input_just_pressed(KEY_START))
-			enter_book_menu();
-		return;
-
-	case SCREEN_BOOK_MENU:
-		if (input_just_pressed(KEY_B))
-		{
-			enter_main_menu();
-			return;
-		}
-		if (input_just_pressed(KEY_A) || input_just_pressed(KEY_START))
-		{
-			enter_chapter_menu(true);
-			return;
-		}
-		if (input_repeat(KEY_UP, REPEAT_DELAY_MENU, REPEAT_INTERVAL_MENU))
-			book_menu_move_selection(-1);
-		else if (input_repeat(KEY_DOWN, REPEAT_DELAY_MENU, REPEAT_INTERVAL_MENU))
-			book_menu_move_selection(1);
-		else if (input_just_pressed(KEY_L))
-			book_menu_move_selection(-5);
-		else if (input_just_pressed(KEY_R))
-			book_menu_move_selection(+5);
-		return;
-
-	case SCREEN_CHAPTER_MENU:
-		if (input_just_pressed(KEY_B))
-		{
-			enter_book_menu();
-			return;
-		}
-		if (input_just_pressed(KEY_A) || input_just_pressed(KEY_START))
-		{
-			enter_reading();
-			return;
-		}
-		if (input_repeat(KEY_LEFT, REPEAT_DELAY_MENU, REPEAT_INTERVAL_MENU))
-			chapter_menu_move_selection(-1);
-		else if (input_repeat(KEY_RIGHT, REPEAT_DELAY_MENU, REPEAT_INTERVAL_MENU))
-			chapter_menu_move_selection(1);
-		else if (input_repeat(KEY_UP, REPEAT_DELAY_MENU, REPEAT_INTERVAL_MENU))
-			chapter_menu_move_selection(-CHAPTER_GRID_COLS);
-		else if (input_repeat(KEY_DOWN, REPEAT_DELAY_MENU, REPEAT_INTERVAL_MENU))
-			chapter_menu_move_selection(CHAPTER_GRID_COLS);
-		else if (input_just_pressed(KEY_L))
-			chapter_menu_move_selection(-CHAPTER_GRID_PAGE_SIZE);
-		else if (input_just_pressed(KEY_R))
-			chapter_menu_move_selection(CHAPTER_GRID_PAGE_SIZE);
-		return;
-
-	case SCREEN_READING:
-		if (input_just_pressed(KEY_B) || input_just_pressed(KEY_A) || input_just_pressed(KEY_START))
-		{
-			enter_chapter_menu(false);
-			return;
-		}
-		if (input_repeat(KEY_UP, REPEAT_DELAY_READING, REPEAT_INTERVAL_READING))
-		{
-			if (g_read_scroll > 0)
-				--g_read_scroll;
-			g_needs_redraw = true;
-		}
-		else if (input_repeat(KEY_DOWN, REPEAT_DELAY_READING, REPEAT_INTERVAL_READING))
-		{
-			const int max_scroll = reading_max_scroll();
-			if (g_read_scroll < max_scroll)
-				++g_read_scroll;
-			g_needs_redraw = true;
-		}
-		else if (input_just_pressed(KEY_LEFT) || input_just_pressed(KEY_L))
-			reading_change_chapter(-1);
-		else if (input_just_pressed(KEY_RIGHT) || input_just_pressed(KEY_R))
-			reading_change_chapter(+1);
-		else if (input_just_pressed(KEY_X))
-		{
-			const int delta = 10;
-			g_read_scroll -= delta;
-			if (g_read_scroll < 0)
-				g_read_scroll = 0;
-			g_needs_redraw = true;
-		}
-		else if (input_just_pressed(KEY_Y))
-		{
-			const int delta = 10;
-			const int max_scroll = reading_max_scroll();
-			g_read_scroll += delta;
-			if (g_read_scroll > max_scroll)
-				g_read_scroll = max_scroll;
-			g_needs_redraw = true;
-		}
-		return;
-	default:
-		return;
-	}
+        if (w + (int)strlen(s) > QUERY_MAX) {
+                return;
+        }
+        _query_len = w;
+        for (; *s != '\0'; s++) {
+                _query[_query_len++] = upper(*s);
+        }
+        query_changed();
 }
 
-static void draw_main_menu(void)
+static void
+search_enter(void)
 {
-	UI_PRINTF(2, 2, "BIBLIA ACF - Sega Saturn");
-	UI_PRINTF(2, 4, "A/START: menu de livros");
-	UI_PRINTF(2, 6, "Leitura PT-BR em 320x240");
-	UI_PRINTF(2, 8, "Texto otimizado p/ CRT");
-	UI_PRINTF(2, 11, "Teste: Acentos PT-BR (Latin-1)");
-	UI_PRINTF(2, 13, "\xC0\xC1\xC3\xC7\xC9\xCA\xD3\xD4\xDA");
-	UI_PRINTF(2, 14, "\xE0\xE1\xE2\xE3\xE7\xE9\xEA\xED\xF2\xF3\xF4\xF5\xFA\xFC \xAB \xB3");
+        _screen = S_SEARCH;
+        background(PIC_MENU_B, SHADE_MENU);
+        _suggest_at = -1;
+        _dirty = true;
 }
 
-static void draw_main_menu_panel(void)
+static void
+word_upper(char *to, const char *s)
 {
-	if (g_ui_card_sprite < 0)
-		return;
-
-	ui_draw_card_quad(g_ui_card_sprite, MAIN_PANEL_X_PX, MAIN_PANEL_Y_PX,
-			  MAIN_PANEL_W_PX, MAIN_PANEL_H_PX, 0);
+        do {
+                *to++ = upper(*s);
+        } while (*s++ != '\0');
 }
 
-static void draw_book_menu(void)
+static void
+search_draw(void)
 {
-	int i;
-	int y = 2;
-	const int end = JO_MIN(g_book_scroll + VISIBLE_BOOKS, BOOK_COUNT);
+        const int kx = SAFE_X0 + 9, ky = BODY.y + 34;
+        char s[48];
 
-	UI_PRINTF(2, 0, "Menu de livros  (B: voltar)");
-	UI_PRINTF(2, 1, "Fundo: %d (abre de novo p/ trocar)", g_last_bookmenu_bg);
-	UI_PRINTF(2, 28, "A: capitulos  UP/DOWN: 1  L/R: 5");
+        header("Pesquisar", "palavras do texto");
+        gfx_box(kx, BODY.y + 8, SAFE_X1 - SAFE_X0 - 18, 18, C_KEY);
+        gfx_fill(gfx_text(kx + 7, BODY.y + 10, _query, C_TEXT) + 1, BODY.y + 12, 2, 11, C_GOLD);
+        for (int i = 0; i < KEYS; i++) {
+                const int x = kx + i % KEY_COLS * 23, y = ky + i / KEY_COLS * 22;
+                const bool on = i == _key && _suggest_at < 0;
+                const color_t c = on ? C_INK : C_TEXT;
 
-	for (i = g_book_scroll; i < end; ++i, ++y)
-	{
-		const char *prefix = (i == g_book_selected) ? ">" : " ";
-		UI_PRINTF(2, y, "%s %02d. %-20s", prefix, (i + 1), kBookNames[i]);
-	}
+                gfx_box(x, y, 21, 20, on ? C_FILL : C_KEY);
+                if (i == SPACE_KEY) {
+                        gfx_fill(x + 5, y + 13, 11, 2, c);
+                        gfx_fill(x + 5, y + 10, 2, 3, c);
+                        gfx_fill(x + 14, y + 10, 2, 3, c);
+                } else if (i == ERASE_KEY) {
+                        gfx_center(x, y + 4, 22, GLYPH_LEFT, c);
+                } else {
+                        s[0] = 'A' + i;
+                        s[1] = '\0';
+                        gfx_center(x, y + 3, 21, s, c);
+                }
+        }
+        for (int i = 0; i < _suggest_count; i++) {
+                const int x = kx + 166, y = ky + i * 15;
+                const bool on = i == _suggest_at;
+
+                if (on) {
+                        gfx_box(x, y, 104, 15, C_FILL);
+                }
+                word_upper(s, search_word(_suggest[i]));
+
+                int len = strlen(s);
+
+                while (gfx_run_width(s, len) > 96) {
+                        len--;
+                }
+                gfx_run(x + 4, y, s, len, on ? C_INK : C_TEXT);
+        }
+
+        const int w = query_word(), word = search_find(_query + w, _query_len - w);
+
+        if (_query_len == 0) {
+                (void)strcpy(s, "Escreva uma ou mais palavras.");
+        } else if (_query_len == w) {
+                (void)strcpy(s, "Outra palavra, ou START para buscar.");
+        } else if (word >= 0) {
+                const int n = search_word_count(word);
+
+                (void)sprintf(s, n == 1 ? "Está em %d versículo." : "Está em %d versículos.", n);
+        } else {
+                (void)strcpy(s, _suggest_count > 0 ? "Complete ou escolha na lista." : "Essa palavra não está na Bíblia.");
+        }
+        gfx_text(kx + 2, BODY.y + BODY.h - 34, s, C_GOLD);
+        gfx_text(kx + 2, BODY.y + BODY.h - 19, "Acentos não fazem diferença.", C_DIM);
+        FOOTER("A", "letra", "B", _query_len > 0 ? "apaga" : "volta", "C", "espaço", "START", "busca");
 }
 
-static void draw_book_menu_cards(void)
+static void results_enter(void);
+
+static void
+search_input(uint16_t b)
 {
-	int i;
-	int y = 2;
-	const int end = JO_MIN(g_book_scroll + VISIBLE_BOOKS, BOOK_COUNT);
-
-	if (g_ui_card_sprite < 0 || g_ui_card_sel_sprite < 0)
-		return;
-
-	for (i = g_book_scroll; i < end; ++i, ++y)
-	{
-		const bool selected = (i == g_book_selected);
-		const int sprite = selected ? g_ui_card_sel_sprite : g_ui_card_sprite;
-
-		/* Row card: fits behind the 40x30 text grid (8px per char). */
-		const int x_px = 8;
-		const int y_px = y * 8;
-		const int w_px = 304;
-		const int h_px = 8;
-		ui_draw_card_quad(sprite, x_px, y_px, w_px, h_px, selected ? 3 : 2);
-	}
+        if (b & B_START) {
+                results_enter();
+                return;
+        }
+        if (b & B_B) {
+                if (_query_len == 0) {
+                        home_enter();
+                } else {
+                        query_erase();
+                }
+                return;
+        }
+        if (b & B_C) {
+                query_add(' ');
+                return;
+        }
+        if (_suggest_at >= 0) {
+                if (b & B_A) query_take(_suggest_at);
+                else if (b & B_LEFT) _suggest_at = -1;
+                else if (b & B_UP) _suggest_at = (_suggest_at + _suggest_count - 1) % _suggest_count;
+                else if (b & B_DOWN) _suggest_at = (_suggest_at + 1) % _suggest_count;
+                return;
+        }
+        if (b & B_A) {
+                if (_key == ERASE_KEY) {
+                        query_erase();
+                } else {
+                        query_add(_key == SPACE_KEY ? ' ' : 'A' + _key);
+                }
+                return;
+        }
+        if (b & B_UP) _key = (_key + KEYS - KEY_COLS) % KEYS;
+        if (b & B_DOWN) _key = (_key + KEY_COLS) % KEYS;
+        if (b & B_LEFT) _key += _key % KEY_COLS == 0 ? KEY_COLS - 1 : -1;
+        if (b & B_RIGHT) {
+                if (_key % KEY_COLS < KEY_COLS - 1) {
+                        _key++;
+                } else if (_suggest_count > 0) {
+                        _suggest_at = limit(_key / KEY_COLS, 0, _suggest_count - 1);
+                } else {
+                        _key -= KEY_COLS - 1;
+                }
+        }
 }
 
-static void draw_chapter_menu(void)
+/* ---- lists of verses: search results and bookmarks ---- */
+
+#define LIST_ROWS 4
+#define ROW_H 39
+
+static const uint16_t *_list;
+static int _list_count, _list_at;
+static struct {
+        uint16_t id;
+        bool loaded;
+        char text[640];
+} _rows[LIST_ROWS];
+
+static void
+list_show(const uint16_t *list, int count, int at)
 {
-	unsigned short chapter_count;
-	const int page_size = CHAPTER_GRID_PAGE_SIZE;
-	const int page_start = g_chapter_scroll;
-	int page_end;
-	int total_pages;
-	int page_no;
-	int i;
-
-	if (!g_bible_loaded)
-	{
-		UI_PRINTF(2, 0, "Capitulos");
-		UI_PRINTF(2, 2, "BIBLE.IDX nao carregada");
-		UI_PRINTF(2, 4, "B: voltar");
-		return;
-	}
-
-	chapter_count = bible_get_book_chapter_count(g_book_selected);
-	page_end = JO_MIN(page_start + page_size, (int)chapter_count);
-	total_pages = (page_size > 0) ? (((int)chapter_count + page_size - 1) / page_size) : 1;
-	page_no = (page_size > 0) ? ((page_start / page_size) + 1) : 1;
-
-	UI_PRINTF(2, 0, "%s - Capitulos (B: voltar)", kBookNames[g_book_selected]);
-	UI_PRINTF(2, 1, "Total: %d  Pag: %d/%d", (int)chapter_count, page_no, total_pages);
-	UI_PRINTF(2, 28, "A: ler  D-PAD: mover  L/R: pag");
-
-		for (i = page_start; i < page_end; ++i)
-		{
-			const int offset = i - page_start;
-			const int row = offset / CHAPTER_GRID_COLS;
-			const int col = offset % CHAPTER_GRID_COLS;
-			const int x = CHAPTER_GRID_X0_CHARS +
-				      (col * (CHAPTER_GRID_CARD_W_CHARS + CHAPTER_GRID_GAP_W_CHARS));
-			const int y = CHAPTER_GRID_Y0_CHARS + (row * CHAPTER_GRID_CARD_H_CHARS);
-
-			/*
-			 * The chapter cards are narrow. Using a 2-line label avoids the number
-			 * appearing too close to the bevel/border and reads better.
-			 */
-			{
-				const int cx = x + ((CHAPTER_GRID_CARD_W_CHARS - 3) / 2);
-				UI_PRINTF(cx, y + 0, "Cap");
-				UI_PRINTF(cx, y + 1, "%03d", (i + 1));
-			}
-		}
-	}
-
-static void draw_chapter_menu_cards(void)
-{
-	unsigned short chapter_count;
-	const int page_size = CHAPTER_GRID_PAGE_SIZE;
-	const int page_start = g_chapter_scroll;
-	int page_end;
-	int i;
-
-	if (!g_bible_loaded)
-		return;
-	if (g_ui_card_sprite < 0 || g_ui_card_sel_sprite < 0)
-		return;
-
-	chapter_count = bible_get_book_chapter_count(g_book_selected);
-	page_end = JO_MIN(page_start + page_size, (int)chapter_count);
-
-	for (i = page_start; i < page_end; ++i)
-	{
-		const int offset = i - page_start;
-		const int row = offset / CHAPTER_GRID_COLS;
-		const int col = offset % CHAPTER_GRID_COLS;
-		const bool selected = (i == g_chapter_selected);
-		const int sprite = selected ? g_ui_card_sel_sprite : g_ui_card_sprite;
-
-		const int x_char = CHAPTER_GRID_X0_CHARS +
-				   (col * (CHAPTER_GRID_CARD_W_CHARS + CHAPTER_GRID_GAP_W_CHARS));
-		const int y_char = CHAPTER_GRID_Y0_CHARS + (row * CHAPTER_GRID_CARD_H_CHARS);
-
-		const int x_px = x_char * 8;
-		const int y_px = y_char * 8;
-		const int w_px = CHAPTER_GRID_CARD_W_CHARS * 8;
-		const int h_px = CHAPTER_GRID_CARD_H_CHARS * 8;
-
-		ui_draw_card_quad(sprite, x_px, y_px, w_px, h_px, selected ? 3 : 2);
-	}
+        _list = list;
+        _list_count = count;
+        _list_at = limit(at, 0, count > 0 ? count - 1 : 0);
+        for (int i = 0; i < LIST_ROWS; i++) {
+                _rows[i].loaded = false;
+        }
 }
 
-static void draw_reading_panels(void)
+/* one verse from the CD per frame, so the list answers while it fills */
+static void
+list_tick(void)
 {
-	if (g_ui_card_sprite < 0)
-		return;
+        const int first = _list_at / LIST_ROWS * LIST_ROWS;
 
-	ui_draw_card_quad(g_ui_card_sprite, READ_PANEL_X_PX, READ_PANEL_Y_PX,
-			  READ_PANEL_W_PX, READ_PANEL_H_PX, 0);
-	ui_draw_card_quad(g_ui_card_sprite, READ_PANEL_X_PX, READ_HUD_PANEL_Y_PX,
-			  READ_PANEL_W_PX, READ_HUD_PANEL_H_PX, 0);
+        for (int i = 0; i < LIST_ROWS && first + i < _list_count; i++) {
+                if (!_rows[i].loaded || _rows[i].id != _list[first + i]) {
+                        _rows[i].id = _list[first + i];
+                        if (!bible_verse(_rows[i].id, _rows[i].text, sizeof(_rows[i].text))) {
+                                (void)strcpy(_rows[i].text, "Não foi possível ler o disco.");
+                        }
+                        _rows[i].loaded = true;
+                        _dirty = true;
+                        return;
+                }
+        }
 }
 
-static void draw_reading(void)
+/* is the word s[0..len) one of the query's? */
+static bool
+in_query(const char *s, int len)
 {
-	int i;
-	int y;
-	unsigned short chapter_count;
-	int chap;
+        for (const char *q = _query; *q != '\0';) {
+                int n = 0;
 
-	if (!g_bible_loaded)
-	{
-		UI_PRINTF(READ_TEXT_X, READ_TOP_Y, "BIBLE.IDX nao carregada");
-		UI_PRINTF(READ_TEXT_X, READ_TOP_Y + 2, "B: voltar");
-		return;
-	}
+                while (q[n] != '\0' && q[n] != ' ') {
+                        n++;
+                }
+                if (n == len) {
+                        int i = 0;
 
-	chapter_count = bible_get_book_chapter_count(g_book_selected);
-	chap = g_chapter_selected + 1;
-
-	UI_PRINTF(READ_TEXT_X, READ_HUD_Y + 0, "%s  Cap %d/%d", kBookNames[g_book_selected], chap,
-		  (int)chapter_count);
-	UI_PRINTF(READ_TEXT_X, READ_HUD_Y + 1, "B: caps  L/R: cap  UP/DOWN: rolar");
-
-	for (i = 0, y = READ_TOP_Y; i < READ_VISIBLE_LINES; ++i, ++y)
-	{
-		const int idx = g_read_scroll + i;
-		if (idx >= g_read_line_count)
-			break;
-		jo_nbg2_printf(READ_TEXT_X, y, "%s", g_read_lines[idx]);
-	}
-
-	if (g_read_line_count > 0)
-	{
-		const int last_line = JO_MIN(g_read_scroll + READ_VISIBLE_LINES, g_read_line_count);
-		UI_PRINTF(READ_TEXT_X, READ_HUD_Y + 2, "Linhas %d-%d/%d  X/Y: pagina",
-			  g_read_scroll + 1, last_line, g_read_line_count);
-	}
-	else
-		UI_PRINTF(READ_TEXT_X, READ_HUD_Y + 2, "Linha 0/0");
+                        while (i < n && fold(q[i]) == fold(s[i])) {
+                                i++;
+                        }
+                        if (i == n) {
+                                return true;
+                        }
+                }
+                q += n;
+                while (*q == ' ') {
+                        q++;
+                }
+        }
+        return false;
 }
 
-static void my_draw(void)
+static int
+word_len(const char *s)
 {
-	handle_input();
+        int n = 0;
 
-	/* Sprites must be drawn every frame (VDP1 command list). */
-	if (g_screen == SCREEN_MAIN_MENU)
-		draw_main_menu_panel();
-	else if (g_screen == SCREEN_BOOK_MENU)
-		draw_book_menu_cards();
-	else if (g_screen == SCREEN_CHAPTER_MENU)
-		draw_chapter_menu_cards();
-	else if (g_screen == SCREEN_READING)
-		draw_reading_panels();
-
-	if (!g_needs_redraw)
-		return;
-	g_needs_redraw = false;
-
-	jo_nbg2_clear();
-	{
-		const char *err = jo_get_last_error();
-		if (err[0] != '\0')
-			UI_PRINTF(0, 29, "%s", err);
-	}
-
-	if (g_screen == SCREEN_MAIN_MENU)
-		draw_main_menu();
-	else if (g_screen == SCREEN_BOOK_MENU)
-		draw_book_menu();
-	else if (g_screen == SCREEN_CHAPTER_MENU)
-		draw_chapter_menu();
-	else
-		draw_reading();
+        while (fold(s[n]) != 0) {
+                n++;
+        }
+        return n;
 }
 
-void jo_main(void)
+static void
+row_line(int x, int y, const char *s, int len, bool search, color_t c)
 {
-	jo_core_init(JO_COLOR_Black);
-	jo_set_tga_palette_handling(tga_palette_handling_callback);
-	jo_core_set_screens_order(JO_NBG2_SCREEN, JO_SPRITE_SCREEN,
-				  JO_NBG0_SCREEN, JO_RBG0_SCREEN, JO_NBG1_SCREEN);
-	load_fonts();
-	load_ui_sprites();
-	if (!bible_load_index())
-		jo_core_error("Falha ao carregar BIBLE.IDX");
-	enter_main_menu();
-	jo_core_add_callback(my_draw);
-	jo_core_run();
+        while (len > 0) {
+                int n = word_len(s);
+                const bool hit = search && n > 0 && in_query(s, n);
+
+                n = n > 0 ? n : 1;
+                n = n < len ? n : len;
+                x = gfx_run(x, y, s, n, hit ? C_GOLD : c);
+                s += n;
+                len -= n;
+        }
+}
+
+static void
+list_draw(bool search)
+{
+        const int first = _list_at / LIST_ROWS * LIST_ROWS;
+
+        for (int i = 0; i < LIST_ROWS && first + i < _list_count; i++) {
+                const int x = SAFE_X0 + 15, y = BODY.y + 2 + i * ROW_H, w = SAFE_X1 - 14 - x;
+                const bool on = first + i == _list_at;
+                char name[40];
+
+                ref_name(name, bible_ref(_list[first + i]));
+                if (on) {
+                        gfx_box(SAFE_X0 + 7, y + 1, gfx_width(name) + 16, 12, C_FILL);
+                }
+                gfx_text(x, y, name, on ? C_INK : C_GOLD);
+                if (!_rows[i].loaded || _rows[i].id != _list[first + i]) {
+                        continue;
+                }
+
+                const color_t c = on ? C_TEXT : C_DIM;
+                const char *s = _rows[i].text;
+                int cut = 0;            /* pixels taken by "..." when the start is left out */
+
+                if (search) {           /* start near the first word found, if it would not show */
+                        const int one = wrap(s, w), two = one + wrap(s + one + (s[one] == ' '), w);
+                        int hit = 0;
+
+                        while (s[hit] != '\0') {
+                                const int n = word_len(s + hit);
+
+                                if (n > 0 && in_query(s + hit, n)) {
+                                        break;
+                                }
+                                hit += n > 0 ? n : 1;
+                        }
+                        if (s[hit] != '\0' && hit + 8 > two && two < (int)strlen(s) - 1) {
+                                hit -= 30;
+                                while (s[hit] != ' ') {
+                                        hit++;
+                                }
+                                s += hit + 1;
+                                cut = gfx_text(x, y + 13, "...", c) + 1 - x;
+                        }
+                }
+
+                int n = wrap(s, w - cut);
+
+                row_line(x + cut, y + 13, s, n, search, c);
+                s += n;
+                while (*s == ' ') {
+                        s++;
+                }
+                n = wrap(s, w);
+                if (s[n] != '\0') {
+                        n = wrap(s, w - 14);
+                        gfx_text(x + gfx_run_width(s, n) + 3, y + 26, "...", c);
+                }
+                row_line(x, y + 26, s, n, search, c);
+        }
+        scrollbar(first, LIST_ROWS, (_list_count + LIST_ROWS - 1) / LIST_ROWS * LIST_ROWS);
+}
+
+static void
+list_move(uint16_t b)
+{
+        int to = _list_at;
+
+        if (_list_count == 0) {
+                return;
+        }
+        if (b & B_UP) to--;
+        if (b & B_DOWN) to++;
+        if (b & (B_LEFT | B_L)) to -= LIST_ROWS;
+        if (b & (B_RIGHT | B_R)) to += LIST_ROWS;
+        _list_at = limit(to, 0, _list_count - 1);
+}
+
+static bool _search_failed;
+
+static void
+results_enter(void)
+{
+        const uint16_t *found;
+
+        if (_query_len == 0) {
+                notice("Escreva uma palavra primeiro");
+                return;
+        }
+
+        const int n = search_run(_query, &found);
+
+        _search_failed = n < 0;
+        list_show(found, n < 0 ? 0 : n, 0);
+        _screen = S_RESULTS;
+        _dirty = true;
+}
+
+static void
+results_draw(void)
+{
+        char s[32];
+
+        (void)sprintf(s, _list_count == 0 ? "nenhum" : "%d de %d", _list_at + 1, _list_count);
+        header(_query, s);
+        if (_list_count == 0) {
+                gfx_center(0, BODY.y + 62, SCREEN_W, _search_failed ? "Não foi possível ler o disco." :
+                           "Nenhum versículo tem", C_TEXT);
+                gfx_center(0, BODY.y + 78, SCREEN_W, _search_failed ? "" : "todas essas palavras.", C_TEXT);
+                FOOTER("B", "voltar");
+                return;
+        }
+        list_draw(true);
+        FOOTER("A", "ler", "B", "voltar", GLYPH_LEFT, "", GLYPH_RIGHT, "página");
+}
+
+static void
+results_input(uint16_t b)
+{
+        if (b & (B_B | B_START)) {
+                _screen = S_SEARCH;
+                return;
+        }
+        if ((b & (B_A | B_C)) && _list_count > 0) {
+                read_enter(_list[_list_at], S_RESULTS);
+                return;
+        }
+        list_move(b);
+}
+
+static void
+marks_enter(void)
+{
+        _screen = S_MARKS;
+        background(PIC_MENU_B, SHADE_MENU);
+        list_show(save.marks, save.count, _list == save.marks ? _list_at : 0);
+        _dirty = true;
+}
+
+static void
+marks_draw(void)
+{
+        char s[24];
+
+        (void)sprintf(s, "%d de %d", save.count, MARKS_MAX);
+        header("Marcadores", s);
+        if (save.count == 0) {
+                gfx_center(0, BODY.y + 62, SCREEN_W, "Nenhum marcador ainda.", C_TEXT);
+                gfx_center(0, BODY.y + 78, SCREEN_W, "Na leitura, o botão A marca o versículo.", C_DIM);
+                FOOTER("B", "voltar");
+                return;
+        }
+        list_draw(false);
+        FOOTER("A", "ler", "B", "voltar", "X", "remover");
+}
+
+static void
+marks_input(uint16_t b)
+{
+        if (b & (B_B | B_START)) {
+                home_enter();
+                return;
+        }
+        if (save.count == 0) {
+                return;
+        }
+        if (b & (B_A | B_C)) {
+                read_enter(save.marks[_list_at], S_MARKS);
+                return;
+        }
+        if (b & B_X) {
+                (void)save_mark_toggle(save.marks[_list_at]);
+                list_show(save.marks, save.count, _list_at);
+                notice("Marcador removido");
+                save_now(true);
+                return;
+        }
+        list_move(b);
+}
+
+/* ---- about ---- */
+
+static void
+about_enter(void)
+{
+        _screen = S_ABOUT;
+        background(PIC_MENU_B, SHADE_MENU);
+        _dirty = true;
+}
+
+static void
+about_draw(void)
+{
+        static const char *const keys[][2] = {
+                { GLYPH_UP " " GLYPH_DOWN, "versículo anterior ou seguinte" },
+                { GLYPH_LEFT " " GLYPH_RIGHT, "página; no fim, muda de capítulo" },
+                { "L R", "capítulo anterior ou seguinte" },
+                { "A", "marca ou desmarca o versículo" },
+                { "START", "volta ao início" }
+        };
+
+        header("Sobre", "versão " VERSION);
+        gfx_text(IN_X0 + 2, BODY.y + 7, "Bíblia Sagrada para Sega Saturn", C_TEXT);
+        gfx_text(IN_X0 + 2, BODY.y + 21, "Almeida Corrigida Fiel (ACF)", C_DIM);
+        gfx_text(IN_X0 + 2, BODY.y + 35, "© Eliel 2026", C_DIM);
+        gfx_text(IN_X0 + 2, BODY.y + 57, "Na leitura:", C_GOLD);
+        for (int i = 0; i < 5; i++) {
+                const int y = BODY.y + 73 + i * 16;
+
+                gfx_box(IN_X0 + 2, y, 46, 14, C_LINE);
+                gfx_center(IN_X0 + 2, y, 46, keys[i][0], C_TEXT);
+                gfx_text(IN_X0 + 55, y, keys[i][1], C_TEXT);
+        }
+        FOOTER("B", "voltar");
+}
+
+/* ---- start ---- */
+
+int
+main(void)
+{
+        if (!data_init()) {
+                gfx_clear();
+                gfx_center(0, 96, SCREEN_W, "Não foi possível ler o disco.", C_TEXT);
+                gfx_center(0, 114, SCREEN_W, "Confira o CD ou a imagem e reinicie.", C_DIM);
+                gfx_present();
+                while (true) {
+                        gfx_wait();
+                }
+        }
+        save_init();
+        if (save.last != VERSE_NONE) {
+                const ref_t r = bible_ref(save.last);
+
+                _book = r.book;
+                _chapter = r.chapter;
+        }
+        home_enter();
+
+        while (true) {
+                const uint16_t b = buttons();
+
+                if (b != 0) {
+                        _dirty = true;
+                        _notice_left = 0;
+                        switch (_screen) {
+                        case S_HOME: home_input(b); break;
+                        case S_BOOKS: books_input(b); break;
+                        case S_CHAPTERS: chapters_input(b); break;
+                        case S_READ: read_input(b); break;
+                        case S_SEARCH: search_input(b); break;
+                        case S_RESULTS: results_input(b); break;
+                        case S_MARKS: marks_input(b); break;
+                        case S_ABOUT:
+                                if (b & (B_A | B_B | B_C | B_START)) home_enter();
+                                break;
+                        }
+                } else if (_screen == S_RESULTS || _screen == S_MARKS) {
+                        list_tick();
+                }
+                if (_screen == S_READ) {
+                        read_tick();
+                }
+                if (_notice_left > 0 && --_notice_left == 0) {
+                        _dirty = true;
+                }
+                if (!_dirty) {
+                        gfx_wait();
+                        continue;
+                }
+                _dirty = false;
+                gfx_clear();
+                switch (_screen) {
+                case S_HOME: home_draw(); break;
+                case S_BOOKS: books_draw(); break;
+                case S_CHAPTERS: chapters_draw(); break;
+                case S_READ: read_draw(); break;
+                case S_SEARCH: search_draw(); break;
+                case S_RESULTS: results_draw(); break;
+                case S_MARKS: marks_draw(); break;
+                case S_ABOUT: about_draw(); break;
+                }
+                if (_notice_left > 0) {
+                        gfx_box(_panels[2].x, _panels[2].y, _panels[2].w, _panels[2].h, C_FILL);
+                        gfx_center(0, 199, SCREEN_W, _notice, C_INK);
+                }
+                gfx_present();
+        }
+}
+
+void
+user_init(void)
+{
+        smpc_peripheral_init();
+        vdp2_tvmd_display_res_set(VDP2_TVMD_INTERLACE_NONE, VDP2_TVMD_HORZ_NORMAL_A, VDP2_TVMD_VERT_224);
+        gfx_init();
+        vdp_sync_vblank_out_set(vblank_out, NULL);
+        vdp2_tvmd_display_set();
+        vdp2_sync();
+        vdp2_sync_wait();
 }
