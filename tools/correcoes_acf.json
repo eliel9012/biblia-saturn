@@ -234,5 +234,11 @@
 ["1pe", 2, 6, "preciosa;e", "preciosa; e"],
 ["1pe", 2, 7, "rebeldes,a", "rebeldes, a"],
 ["1pe", 2, 7, "reprovaram,essa", "reprovaram, essa"],
-["1pe", 2, 8, "escândalo,para", "escândalo, para"]
+["1pe", 2, 8, "escândalo,para", "escândalo, para"],
+["mc", 10, 32, "atemorizados.  E", "atemorizados. E"],
+["mc", 14, 41, "hora.  Eis", "hora. Eis"],
+["mc", 14, 72, "negarás.  E", "negarás. E"],
+["hb", 10, 7, "venho(No", "venho (No"],
+["hb", 10, 7, "mim),Para", "mim), Para"],
+["mt", 27, 37, "este é jesus, o rei dos judeus.", "ESTE É JESUS, O REI DOS JUDEUS."]
 ]
